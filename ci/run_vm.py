@@ -209,7 +209,8 @@ def boot(command, logfile, timeout):
                                    stdout=log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + timeout
         fatal_markers = (b"INNEROS_BOOT_FAILED", b"INNEROS_PROVISION_FAILED",
-                         b"INNEROS_CI_BOOT_FAILURE", b"Kernel panic - not syncing")
+                         b"INNEROS_CI_BOOT_FAILURE", b"Kernel panic - not syncing",
+                         b"Failed to mount API filesystems. Freezing execution.")
 
         def stop():
             process.terminate()
