@@ -1,0 +1,8 @@
+[Unit]
+Description=Report a failed InnerOS installation
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/inneros/provision-failed
+StandardOutput=journal+console
+StandardError=journal+console

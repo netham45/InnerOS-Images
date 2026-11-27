@@ -1,0 +1,75 @@
+ARG FEDORA_RELEASE=45
+
+# This stage supplies a normal distribution kernel for CI only. InnerOS uses its
+# own kernel; neither this kernel nor its modules enters provisioner.squashfs.
+FROM quay.io/fedora/fedora:${FEDORA_RELEASE} AS test-kernel
+RUN dnf -y --setopt=install_weak_deps=False install \
+        kernel-core kernel-modules-core kernel-modules dracut kmod findutils e2fsprogs \
+    && dnf clean all
+COPY scripts/build-test-initramfs.sh /usr/local/bin/build-test-initramfs
+RUN bash /usr/local/bin/build-test-initramfs /artifacts
+
+FROM quay.io/fedora/fedora:${FEDORA_RELEASE} AS provisioner
+ARG FEDORA_RELEASE
+ARG MKOSI_COMMIT
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/netham45/InnerOS-Images"
+LABEL org.opencontainers.image.revision="${SOURCE_REVISION}"
+
+# APT/dpkg, DNF, and their archive keyrings are installed from Fedora's own
+# repositories. These are the same package families mkosi's Fedora tools tree
+# uses, without downloading an additional tools tree during each installation.
+RUN dnf -y --setopt=install_weak_deps=False install \
+        acl apt apt-utils attr bash btrfs-progs ca-certificates coreutils \
+        cpio createrepo_c curl-minimal dbus-broker debian-keyring distribution-gpg-keys dnf5 dnf5-plugins \
+        dosfstools dpkg e2fsprogs erofs-utils findutils gawk glibc-langpack-en \
+        gnupg2 grep gzip iproute iputils keyutils kmod less libseccomp \
+        openssl ostree podman policycoreutils python3 qemu-img rsync sed \
+        shadow-utils skopeo squashfs-tools systemd systemd-networkd \
+        systemd-resolved systemd-udev tar ubu-keyring util-linux xfsprogs xz zstd \
+    && dnf clean all
+
+# Use upstream's supported zipapp packaging; this pins mkosi independently of
+# Fedora package updates and does not require pip at provisioner runtime.
+RUN test -n "${MKOSI_COMMIT}" \
+    && curl --fail --location --retry 5 \
+        "https://github.com/systemd/mkosi/archive/${MKOSI_COMMIT}.tar.gz" \
+        -o /tmp/mkosi.tar.gz \
+    && mkdir /tmp/mkosi-src \
+    && tar -xzf /tmp/mkosi.tar.gz --strip-components=1 -C /tmp/mkosi-src \
+    && cd /tmp/mkosi-src \
+    && bash tools/generate-zipapp.sh \
+    && install -m 0755 builddir/mkosi /usr/bin/mkosi \
+    && mkdir -p /usr/share/licenses/mkosi \
+    && cp -a LICENSES /usr/share/licenses/mkosi/ \
+    && rm -rf /tmp/mkosi.tar.gz /tmp/mkosi-src \
+    && mkosi --version \
+    && test -f /usr/share/keyrings/debian-archive-keyring.gpg \
+    && test -f /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+COPY provisioner/runtime/ /usr/lib/inneros/
+COPY provisioner/backends/ /usr/lib/inneros/backends/
+COPY profiles/ /usr/share/inneros/profiles/
+COPY build/rootfs/ /
+COPY --from=test-kernel /artifacts/ /opt/inneros-ci/
+
+RUN chmod 0755 /usr/lib/inneros/init /usr/lib/inneros/provision-failed \
+    && mkdir -p /mnt/inneros-rw /mnt/inneros-root /mnt/config /mnt/target \
+        /proc /sys /dev /run /tmp /var/tmp /var/lib/dbus \
+    && chmod 1777 /tmp /var/tmp \
+    && rm -f /usr/sbin/init \
+    && ln -s /usr/lib/inneros/init /usr/sbin/init \
+    && rm -f /etc/machine-id /var/lib/dbus/machine-id \
+    && touch /etc/machine-id \
+    && ln -s /etc/machine-id /var/lib/dbus/machine-id \
+    && systemctl enable systemd-networkd.service systemd-resolved.service \
+        systemd-networkd-wait-online.service inneros-provision.service \
+    && systemctl set-default multi-user.target \
+    && rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+        | sort > /opt/inneros-ci/provisioner-packages.txt \
+    && printf '{"fedora_release":"%s","mkosi_commit":"%s","source_revision":"%s"}\n' \
+        "${FEDORA_RELEASE}" "${MKOSI_COMMIT}" "${SOURCE_REVISION}" \
+        > /opt/inneros-ci/build-info.json
+
+ENV LANG=C.UTF-8
+CMD ["/sbin/init"]

@@ -1,0 +1,74 @@
+# Bazzite and the external-kernel boot contract
+
+The `bazzite` profile installs the official
+`ghcr.io/ublue-os/bazzite:stable` KDE image. It pulls the AMD64 image by its
+resolved OCI digest and runs the image's own `bootc install to-filesystem`
+installer. The result retains Bazzite's native OSTree deployment, writable state,
+and update origin. It is not an OCI extraction presented as an ordinary rootfs.
+
+This profile is different from the four mkosi package profiles. An OSTree disk
+has a physical filesystem root containing `ostree/` and `boot/`; the system's
+`/sbin/init` is inside a selected deployment. A launcher that only mounts the
+physical disk and executes `/sbin/init` cannot boot native Bazzite.
+
+## Booting
+
+The installation marker contains a `boot` object with:
+
+| Field | Meaning |
+| --- | --- |
+| `method` | `ostree` |
+| `root` | The initial deployment directory, relative to the physical root |
+| `var` | Shared writable state for the deployment's stateroot |
+| `kernel` | The upstream kernel installed under the physical root |
+| `initrd` | Its upstream initramfs, including OSTree root preparation |
+| `options` | The boot-loader specification options, including `ostree=` |
+| `source_image` | Requested upstream tag or digest |
+| `source_digest` | The exact image digest installed |
+
+GitHub's Bazzite VM test boots the upstream kernel and initramfs referenced by
+that metadata. This tests the native installed OS; it does not demonstrate that
+the PS5 cooperative kernel can boot an OSTree deployment. No bootloader is
+installed, and no firmware boot mode is needed for QEMU's direct kernel launch.
+
+For InnerOS, the external kernel's early userspace must run
+`ostree-prepare-root` against the mounted physical root with the selected
+deployment's `ostree=` argument, then switch root and execute the deployment's
+`/sbin/init`. Merely chrooting to the deployment directory misses the `/usr`,
+`/var`, `/etc`, and `/sysroot` mount semantics. Native composefs deployments also
+need their kernel features. The target is formatted with ext4's `verity`
+feature so a native image which uses fs-verity can retain it.
+
+After native updates, select the current boot-loader specification entry under
+`boot/loader/entries/`; the installation marker records the initial deployment
+and is not a replacement for OSTree's boot selection. Updating the userspace
+does not update InnerOS's cooperative kernel.
+
+## Configuration and storage
+
+Hostname and account configuration are applied to the deployed `/etc`, with the
+stateroot's writable `/var` mounted in place for account home directories.
+Arbitrary extra RPMs are not applied by the provisioning `packages` option for
+this profile. Use Bazzite's supported application installation or image
+customization mechanisms after installation.
+
+The container cache and bootc temporary files live on the target while it is
+being installed and are removed after success. An 80 GiB target is required by
+the profile; sparse CI disks still need enough actual host space for the
+container layers and deployment. This is a network installation, not an offline
+Bazzite distribution.
+
+The initial pull uses registry HTTPS and a resolved OCI digest; it does not
+perform independent cosign signature verification. The installation requests
+`--enforce-container-sigpolicy` for the native update origin, using the policy
+included in Bazzite. To reproduce a selected image,
+use an explicit `ghcr.io/ublue-os/bazzite@sha256:…` reference. Stock applications
+installed later by Bazzite's own setup flows may require additional downloads.
+
+## Upstream references
+
+- [Bazzite container build](https://github.com/ublue-os/bazzite/blob/main/Containerfile)
+- [Bazzite generic initramfs](https://github.com/ublue-os/bazzite/blob/main/build_files/build-initramfs.sh)
+- [bootc installation to a mounted filesystem](https://bootc.dev/bootc/man/bootc-install-to-filesystem.8.html)
+- [bootc bootloader selection](https://bootc.dev/bootc/bootc-bootloaders.7.html)
+- [OSTree root preparation](https://ostreedev.github.io/ostree/man/ostree-prepare-root.html)

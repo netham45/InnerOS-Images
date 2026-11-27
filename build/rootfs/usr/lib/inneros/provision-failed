@@ -1,0 +1,6 @@
+#!/usr/bin/bash
+set -euo pipefail
+printf 'INNEROS_PROVISION_FAILED: see inneros-provision.service journal\n'
+if grep -qw 'inneros.test=1' /proc/cmdline; then
+    systemctl --no-block poweroff
+fi

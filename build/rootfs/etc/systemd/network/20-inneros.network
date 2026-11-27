@@ -1,0 +1,10 @@
+[Match]
+Name=en* eth*
+
+[Link]
+RequiredForOnline=routable
+RequiredFamilyForOnline=ipv4
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes

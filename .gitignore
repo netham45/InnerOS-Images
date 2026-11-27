@@ -8,3 +8,4 @@ __pycache__/
 *.qcow2
 *.squashfs
 /.venv/
+

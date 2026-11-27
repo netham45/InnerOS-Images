@@ -1,0 +1,38 @@
+#!/usr/bin/bash
+# PID 1 shim for a directly mounted, read-only SquashFS. The tmpfs overlay is
+# only the installer's volatile runtime; the target distro uses its stock init.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+fatal() {
+    printf 'INNEROS_BOOT_FAILED: %s\n' "$*" >&2
+    exec /usr/bin/bash
+}
+trap 'fatal "read-only root setup failed at line $LINENO"' ERR
+[[ $$ -eq 1 ]] || { printf 'This program must be PID 1.\n' >&2; exit 1; }
+
+mountpoint -q /proc || mount -t proc proc /proc
+mountpoint -q /sys || mount -t sysfs sysfs /sys
+mountpoint -q /dev || mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mountpoint -q /run || mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+mount --make-rprivate /
+
+# These mountpoints are created at build time, so nothing has to write to the
+# SquashFS before the overlay exists. Its backing tmpfs stays mounted below the
+# old root after pivot_root; unmounting it would invalidate the overlay.
+mount -t tmpfs -o mode=0700,nosuid,nodev,size=25% tmpfs /mnt/inneros-rw
+mkdir -p /mnt/inneros-rw/upper /mnt/inneros-rw/work
+mount -t overlay overlay \
+    -o lowerdir=/,upperdir=/mnt/inneros-rw/upper,workdir=/mnt/inneros-rw/work \
+    /mnt/inneros-root
+mkdir -p /mnt/inneros-root/.inneros-lower
+# Keep /proc available until the last mount operation so libmount can still
+# inspect mountinfo while moving the other API filesystems.
+for filesystem in sys dev run proc; do
+    mkdir -p "/mnt/inneros-root/$filesystem"
+    mount --move "/$filesystem" "/mnt/inneros-root/$filesystem"
+done
+cd /mnt/inneros-root
+pivot_root . .inneros-lower
+exec /usr/lib/systemd/systemd "$@"

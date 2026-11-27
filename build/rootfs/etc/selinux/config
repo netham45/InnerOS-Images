@@ -1,0 +1,4 @@
+# The installer is an ephemeral administration environment. Target policies are
+# controlled by their own upstream distribution and are not copied from here.
+SELINUX=disabled
+SELINUXTYPE=targeted

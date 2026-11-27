@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InnerOS provisioning configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile",
+    "target"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "profile": {
+      "enum": [
+        "debian",
+        "ubuntu",
+        "kubuntu",
+        "fedora",
+        "bazzite"
+      ]
+    },
+    "release": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "maxLength": 64
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device",
+        "allow_format"
+      ],
+      "properties": {
+        "device": {
+          "type": "string",
+          "pattern": "^/dev/[A-Za-z0-9_./:+-]+$",
+          "maxLength": 256,
+          "description": "An explicit whole block device. Runtime also rejects traversal, mounts, partitions, existing signatures and serial mismatches."
+        },
+        "allow_format": {
+          "const": true,
+          "type": "boolean"
+        },
+        "serial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$",
+          "maxLength": 128
+        }
+      }
+    },
+    "hostname": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+      "default": "inneros"
+    },
+    "timezone": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_+/-]+$",
+      "maxLength": 256,
+      "default": "Etc/UTC"
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_-]{0,30}$"
+        },
+        "admin": {
+          "type": "boolean",
+          "default": true
+        },
+        "password_hash": {
+          "type": "string",
+          "pattern": "^(?:[!*]|\\$(?:6|y)\\$[A-Za-z0-9./$=,-]{12,512})$",
+          "description": "SHA-512 or yescrypt hash; default ! locks password login. Never plaintext."
+        },
+        "ssh_authorized_keys": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 16384
+          },
+          "default": []
+        }
+      }
+    },
+    "packages": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9@][A-Za-z0-9.+:_@=~-]*$",
+        "maxLength": 256
+      },
+      "default": []
+    },
+    "on_success": {
+      "enum": [
+        "poweroff",
+        "stay"
+      ],
+      "default": "poweroff"
+    },
+    "bazzite_image": {
+      "type": "string",
+      "pattern": "^ghcr\\.io/ublue-os/bazzite(?::[A-Za-z0-9_][A-Za-z0-9_.-]*|@sha256:[a-f0-9]{64})$",
+      "maxLength": 256
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "profile": {
+            "const": "bazzite"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "release": false,
+          "packages": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "bazzite_image": false
+        }
+      }
+    }
+  ]
+}

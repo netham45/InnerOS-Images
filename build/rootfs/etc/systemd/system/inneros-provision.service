@@ -1,0 +1,21 @@
+[Unit]
+Description=Provision the configured InnerOS target filesystem
+Wants=network-online.target
+After=network-online.target systemd-udev-settle.service
+OnFailure=inneros-provision-failed.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/inneros/provision.py
+Environment=PYTHONUNBUFFERED=1
+Environment=MKOSI_FORCE_USERNS_FALLBACK=1
+Environment=LANG=C.UTF-8
+TimeoutStartSec=infinity
+RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
+# mkosi and bootc deliberately need the real device tree, mount namespaces and
+# cgroups. Do not add PrivateDevices, PrivateUsers, or a system-call sandbox.
+
+[Install]
+WantedBy=multi-user.target

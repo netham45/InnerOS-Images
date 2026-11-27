@@ -1,0 +1,68 @@
+# What the GitHub workflow proves
+
+The workflow builds one `provisioner.squashfs`, then downloads that exact artifact
+into each distro test job. The installation runs **inside QEMU**. It is not a
+host-side mkosi build passed off as an installer test.
+
+Every push to `main` and every pull request tests all five profiles. A manual
+`workflow_dispatch` run can select a single profile or `all`. None of the five
+uses `continue-on-error`.
+
+## Test sequence
+
+1. Verify the downloaded image and boot-file checksums.
+2. Create a read-only ext4 configuration image labelled `INNEROS_CONFIG`, using
+   `scripts/make-config.py`, and a new 96 GiB sparse, entirely blank target image.
+3. Boot the SquashFS as `/dev/vda` with the config as `/dev/vdb` and the target as
+   `/dev/vdc`. The guest selects the target by its `INNEROS_TARGET` virtio serial;
+   the config never relies on a guessed `/dev/vd*` target name.
+4. Require a successful guest exit, the provisioning success message, and a
+   complete `/.inneros-install.json` on the target. Confirm the config image's
+   bytes are unchanged.
+5. Inspect the actual installed root: `/sbin/init`, `/etc/os-release`, each
+   profile's required native packages and executables, hostname and user.
+6. Inject a temporary test service into the installed root's `/etc`. Boot the
+   target as the VM's only disk. The verification service starts **after
+   `multi-user.target`** and checks PID 1, distro identity, the desktop binary,
+   the configured hostname and user, and persistence of a file from the first
+   boot. It writes an on-disk result, prints a success message, and powers off.
+7. Require both the serial message and the persisted success result. Remove the
+   temporary service and test data; check the ext4 filesystem after unmounting.
+
+Debian, Ubuntu, Kubuntu and Fedora use the same external kernel and generic
+initramfs as the provisioner. Native Bazzite uses the upstream kernel/initramfs
+and OSTree arguments recorded by its installer. The latter validates its native
+deployment layout, **not** an unimplemented direct-root InnerOS boot path.
+
+These are full desktop package profiles. The VM smoke test boots to the normal
+systemd multi-user target; it does not assert a working graphical session, GPU
+acceleration, audio, the PS5 cooperative kernel, or GameOS integration.
+
+## Resources and artifacts
+
+Each guest defaults to 4 GiB RAM and two virtual CPUs so the test can run on the
+smaller hosted runners used by private repositories. KVM is used when available;
+otherwise the harness uses TCG. Emulation can take substantially longer and is
+still subject to the test timeout. Installation has a two-hour deadline, the
+installed-system boot has a fifteen-minute deadline, and each matrix job has a
+150-minute deadline. Jobs run at most two profiles concurrently.
+
+The target's 96 GiB is sparse capacity, not a 96 GiB initial allocation. The
+workflow removes unused SDKs from its disposable GitHub-hosted runner, and the
+harness requires at least 50 GiB of actual free space for Bazzite or 25 GiB for
+the other profiles. Package repositories and GHCR must be reachable from the
+guest through QEMU's NAT connection.
+
+Artifacts include the SquashFS, external boot files, checksums, build provenance,
+package inventory, configuration image, complete serial logs, JSON evidence and
+JUnit results. Failure logs are uploaded even when a VM test fails. Installed
+disks are uploaded only when the manual `upload_targets` option is enabled;
+they can be many gigabytes. Optional disk exports have the CI-only service
+removed and the configured user remains locked unless a password/key is supplied.
+
+The final `All selected installation tests passed` job requires validation,
+image construction and every selected VM job to succeed. A successful build
+artifact alone does not imply a successful installation test.
+
+The repository authoring task did not run local image builds or virtual
+machines. Test results are supplied by the workflow runs.

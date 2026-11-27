@@ -1,0 +1,7 @@
+.git
+.github
+dist
+artifacts
+test-output
+__pycache__
+*.pyc

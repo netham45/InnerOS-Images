@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "profile": "bazzite",
+  "target": {
+    "device": "/dev/disk/by-id/virtio-INNEROS_TARGET",
+    "serial": "INNEROS_TARGET",
+    "allow_format": true
+  },
+  "hostname": "inneros",
+  "timezone": "Etc/UTC",
+  "user": {
+    "name": "inneros",
+    "admin": true,
+    "ssh_authorized_keys": []
+  },
+  "packages": [],
+  "on_success": "poweroff",
+  "bazzite_image": "ghcr.io/ublue-os/bazzite:stable"
+}

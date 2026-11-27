@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "debian": {
+      "backend": "mkosi",
+      "distribution": "debian",
+      "release": "trixie",
+      "minimum_disk_gib": 24,
+      "desktop": "gnome",
+      "expected_os_id": "debian",
+      "expected_packages": ["task-gnome-desktop", "network-manager"],
+      "expected_executables": ["/usr/bin/gnome-shell", "/usr/bin/systemctl", "/usr/bin/apt-get"],
+      "admin_group": "sudo",
+      "display_manager": "gdm3.service",
+      "ssh_service": "ssh.service"
+    },
+    "ubuntu": {
+      "backend": "mkosi",
+      "distribution": "ubuntu",
+      "release": "resolute",
+      "minimum_disk_gib": 32,
+      "desktop": "gnome",
+      "expected_os_id": "ubuntu",
+      "expected_packages": ["ubuntu-desktop", "network-manager"],
+      "expected_executables": ["/usr/bin/gnome-shell", "/usr/bin/systemctl", "/usr/bin/apt-get"],
+      "admin_group": "sudo",
+      "display_manager": "gdm3.service",
+      "ssh_service": "ssh.service"
+    },
+    "kubuntu": {
+      "backend": "mkosi",
+      "distribution": "ubuntu",
+      "release": "resolute",
+      "minimum_disk_gib": 32,
+      "desktop": "kde",
+      "expected_os_id": "ubuntu",
+      "expected_packages": ["kubuntu-desktop", "network-manager"],
+      "expected_executables": ["/usr/bin/plasmashell", "/usr/bin/systemctl", "/usr/bin/apt-get"],
+      "admin_group": "sudo",
+      "display_manager": "sddm.service",
+      "ssh_service": "ssh.service"
+    },
+    "fedora": {
+      "backend": "mkosi",
+      "distribution": "fedora",
+      "release": "45",
+      "minimum_disk_gib": 32,
+      "desktop": "gnome",
+      "expected_os_id": "fedora",
+      "expected_packages": ["fedora-release-workstation", "gnome-shell", "NetworkManager"],
+      "expected_executables": ["/usr/bin/gnome-shell", "/usr/bin/systemctl", "/usr/bin/dnf5"],
+      "admin_group": "wheel",
+      "display_manager": "gdm.service",
+      "ssh_service": "sshd.service"
+    },
+    "bazzite": {
+      "backend": "bootc",
+      "distribution": "bazzite",
+      "release": "stable",
+      "source_image": "ghcr.io/ublue-os/bazzite:stable",
+      "minimum_disk_gib": 80,
+      "desktop": "kde",
+      "expected_os_id": "bazzite",
+      "expected_packages": ["plasma-workspace", "bootc"],
+      "expected_executables": ["/usr/bin/plasmashell", "/usr/bin/systemctl", "/usr/bin/bootc"],
+      "admin_group": "wheel",
+      "display_manager": "sddm.service",
+      "ssh_service": "sshd.service",
+      "boot_method": "ostree"
+    }
+  }
+}

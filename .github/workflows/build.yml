@@ -1,0 +1,186 @@
+name: Build provisioner and test installations
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Installation profile to test
+        type: choice
+        default: all
+        options: [all, debian, ubuntu, kubuntu, fedora, bazzite]
+      upload_targets:
+        description: Also upload the installed test disks (large)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provisioner-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    name: Validate configuration and scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      profiles: ${{ steps.matrix.outputs.profiles }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Select test profiles
+        id: matrix
+        env:
+          SELECTED_PROFILE: ${{ inputs.profile || 'all' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          profiles = ['debian', 'ubuntu', 'kubuntu', 'fedora', 'bazzite']
+          selected = os.environ['SELECTED_PROFILE']
+          if selected != 'all':
+              if selected not in profiles:
+                  raise SystemExit('Unknown profile')
+              profiles = [selected]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('profiles=' + json.dumps(profiles) + '\n')
+          PY
+      - name: Install static checking tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends shellcheck
+      - name: Check Python and shell sources
+        run: |
+          python3 -m compileall -q provisioner scripts ci tests
+          mapfile -t scripts < <(rg --files -g '*.sh')
+          scripts+=(build/rootfs/usr/lib/inneros/init build/rootfs/usr/lib/inneros/provision-failed)
+          for script in "${scripts[@]}"; do bash -n "$script"; done
+          if ((${#scripts[@]})); then shellcheck -x "${scripts[@]}"; fi
+      - name: Run configuration and installer unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Run VM harness unit tests
+        run: python3 -m unittest discover -s ci -p 'test_*.py' -v
+
+  build:
+    name: Build immutable provisioner
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install SquashFS build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends squashfs-tools
+      - name: Build the SquashFS and external VM boot files
+        run: |
+          mkdir -p dist
+          sudo bash scripts/build-provisioner.sh dist 2>&1 | tee dist/build.log
+      - name: Publish the provisioner artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: inneros-provisioner-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Preserve build log on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-failure-${{ github.sha }}
+          path: dist/build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  vm:
+    name: Install and boot ${{ matrix.profile }}
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        profile: ${{ fromJSON(needs.validate.outputs.profiles) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: inneros-provisioner-${{ github.sha }}
+          path: dist
+      - name: Make room for a desktop installation
+        run: |
+          # These SDKs are preinstalled on GitHub's disposable hosted runner.
+          # No developer machine or self-hosted runner executes this step.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h .
+      - name: Install QEMU and filesystem inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs util-linux policycoreutils
+      - name: Provision in a VM, inspect the disk, then boot the installed system
+        env:
+          PROFILE: ${{ matrix.profile }}
+          UPLOAD_TARGETS: ${{ inputs.upload_targets && 'true' || 'false' }}
+        run: |
+          options=()
+          if [[ "$UPLOAD_TARGETS" == true ]]; then options+=(--export-target); fi
+          sudo python3 ci/run_vm.py \
+            --profile "$PROFILE" \
+            --artifacts dist \
+            --output "test-results/$PROFILE" \
+            --memory 4096 --cpus 2 --timeout 7200 \
+            "${options[@]}"
+      - name: Summarize test result
+        if: always()
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: python3 ci/summarize.py "test-results/$PROFILE/report.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload serial logs and test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vm-evidence-${{ matrix.profile }}-${{ github.sha }}
+          path: |
+            test-results/${{ matrix.profile }}/*.log
+            test-results/${{ matrix.profile }}/*.json
+            test-results/${{ matrix.profile }}/*.xml
+            test-results/${{ matrix.profile }}/config.img
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload installed disk when requested
+        if: success() && inputs.upload_targets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installed-${{ matrix.profile }}-${{ github.sha }}
+          path: test-results/${{ matrix.profile }}/installed.qcow2
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  tested:
+    name: All selected installation tests passed
+    if: always()
+    needs: [validate, build, vm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require build and every VM test to pass
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          VM_RESULT: ${{ needs.vm.result }}
+        run: |
+          [[ "$VALIDATE_RESULT" == success ]]
+          [[ "$BUILD_RESULT" == success ]]
+          [[ "$VM_RESULT" == success ]]
+          echo 'The provisioner built and every selected distro installed and booted.' >> "$GITHUB_STEP_SUMMARY"
