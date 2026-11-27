@@ -13,7 +13,7 @@ test -f "/usr/lib/modules/$kernel_version/vmlinuz"
 dracut --force --no-hostonly --no-hostonly-cmdline \
     --no-hostonly-default-device --no-hostonly-i18n \
     --modules 'bash rootfs-block kernel-modules base udev-rules shutdown' \
-    --force-drivers 'virtio_pci virtio_blk virtio_net squashfs overlay ext4 erofs loop' \
+    --force-drivers 'virtio_pci virtio_blk virtio_net squashfs overlay ext4 erofs loop binfmt_misc' \
     --filesystems 'squashfs ext4 erofs' \
     "$output/initrd.img" "$kernel_version"
 cp "/usr/lib/modules/$kernel_version/vmlinuz" "$output/vmlinuz"

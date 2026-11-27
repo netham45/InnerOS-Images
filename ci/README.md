@@ -37,6 +37,10 @@ deployment layout, **not** an unimplemented direct-root InnerOS boot path.
 These are full desktop package profiles. The VM smoke test boots to the normal
 systemd multi-user target; it does not assert a working graphical session, GPU
 acceleration, audio, the PS5 cooperative kernel, or GameOS integration.
+The installed-system probe also records `systemctl --failed --no-pager` in
+`failed-units.log`. This is diagnostic evidence: the test does not require every
+optional distribution service to be healthy, and it does not suppress their
+failures.
 
 ## Resources and artifacts
 
@@ -45,7 +49,8 @@ smaller hosted runners used by private repositories. KVM is used when available;
 otherwise the harness uses TCG. Emulation can take substantially longer and is
 still subject to the test timeout. Installation has a two-hour deadline, the
 installed-system boot has a fifteen-minute deadline, and each matrix job has a
-150-minute deadline. Jobs run at most two profiles concurrently.
+150-minute deadline. Jobs run at most five profiles concurrently, on separate
+hosted runners.
 
 The target's 96 GiB is sparse capacity, not a 96 GiB initial allocation. The
 workflow removes unused SDKs from its disposable GitHub-hosted runner, and the

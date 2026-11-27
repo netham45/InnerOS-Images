@@ -99,13 +99,15 @@ def normalized_boot_options(options):
         raise ValueError("Boot options must be a single text line")
     # The VM exposes the completed target as its first and only disk. Preserve
     # ostree= and distro-specific options; replace only VM transport settings.
-    ignored = ("root=", "console=", "systemd.unit=", "rd.break", "init=")
+    ignored = ("root=", "console=", "systemd.unit=", "rd.break", "init=",
+               "rd.shell=", "rd.emergency=", "rd.retry=", "rd.timeout=")
     words = [word for word in shlex.split(options)
              if word not in ("ro", "rw", "quiet", "splash", "rhgb")
              and not word.startswith(ignored)]
     words.extend(["root=/dev/vda", "rw", "console=ttyS0,115200n8",
                   "systemd.unit=inneros-ci.target", "inneros.ci=1",
-                  "systemd.log_target=console", "panic=30"])
+                  "systemd.log_target=console", "panic=30", "rd.shell=0",
+                  "rd.emergency=poweroff", "rd.retry=60", "rd.timeout=90"])
     return " ".join(words)
 
 
@@ -264,7 +266,9 @@ def install_boot_probe(deployment, profile, os_id, hostname):
     script.write_text("""#!/bin/sh
 set -eu
 result=/etc/inneros-ci/boot-result.json
+failed_units=/etc/inneros-ci/failed-units.txt
 fail() {
+    systemctl --failed --no-pager > "$failed_units" 2>&1 || true
     printf '{"status":"failed","profile":"%s"}\\n' PROFILE > "$result"
     echo 'INNEROS_CI_BOOT_FAILURE PROFILE'
     sync
@@ -281,6 +285,7 @@ test "$ID" = OS_ID
 test "$(cat /proc/sys/kernel/hostname)" = HOSTNAME
 id inneros >/dev/null
 test "$(cat /etc/inneros-ci/persistence-probe)" = inneros-persistence-PROFILE
+systemctl --failed --no-pager > "$failed_units" 2>&1
 printf '{"status":"passed","profile":"%s","pid1":"systemd"}\\n' PROFILE > "$result"
 sync
 echo 'INNEROS_CI_BOOT_SUCCESS PROFILE'
@@ -443,7 +448,8 @@ def main():
                      (config_image, "INNEROS_CONFIG", True), (target, "INNEROS_TARGET", False)]
             command = qemu_command(args.artifacts / "vmlinuz", args.artifacts / "initrd.img",
                                    "root=/dev/vda rootfstype=squashfs ro console=ttyS0,115200n8 "
-                                   "inneros.test=1 systemd.log_target=console panic=30",
+                                   "inneros.test=1 systemd.log_target=console panic=30 "
+                                   "rd.shell=0 rd.emergency=poweroff rd.retry=60 rd.timeout=90",
                                    disks, accelerator, args.memory, args.cpus)
             boot(command, args.output / "provision-serial.log", args.timeout)
             serial = (args.output / "provision-serial.log").read_text(errors="replace")
@@ -470,6 +476,8 @@ def main():
                               if metadata["method"] == "ostree" else target_mount)
                 result_path = rooted(deployment, "/etc/inneros-ci/boot-result.json")
                 result = json.loads(result_path.read_text())
+                shutil.copyfile(rooted(deployment, "/etc/inneros-ci/failed-units.txt"),
+                                args.output / "failed-units.log")
                 if (result.get("status") != "passed" or result.get("profile") != args.profile
                         or result.get("pid1") != "systemd"):
                     raise RuntimeError("Persisted boot-test result is not a success")

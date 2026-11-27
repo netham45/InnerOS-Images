@@ -79,10 +79,15 @@ workflow** requests. It has four stages:
    it fails if validation, the build, or any selected VM test fails.
 
 KVM is used when available, with a TCG fallback. Tests use 4 GiB of guest RAM,
-two vCPUs, a 96 GiB sparse target, bounded timeouts, and two concurrent matrix
+two vCPUs, a 96 GiB sparse target, bounded timeouts, and five concurrent matrix
 jobs. These jobs require internet access to the upstream repositories. The
 workflow removes unused SDKs only on its disposable GitHub-hosted runners to
 make room for desktop installations.
+
+VM evidence includes `failed-units.log` from `systemctl --failed --no-pager`.
+The boot check requires the systemd multi-user target and the documented
+configuration checks; it does not assert that every optional distro service is
+healthy. Service failures remain visible in this diagnostic and the serial log.
 
 The manual workflow lets you select one profile or all five, and optionally
 upload installed disks. Default runs test **all five**. A single-profile run is

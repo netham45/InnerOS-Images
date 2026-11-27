@@ -316,6 +316,16 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: 
             write_in_chroot(root, ssh + "/authorized_keys", "\n".join(user["ssh_authorized_keys"]) + "\n", "0600")
             chroot(root, "/usr/bin/chown", "-R", f"{name}:{name}", ssh)
             run(["systemctl", "--root", root, "enable", profile["ssh_service"]])
+        if boot["method"] == "direct":
+            # All four desktop profiles use NetworkManager. A bootstrap preset
+            # can also enable networkd, whose wait-online unit then times out
+            # because NetworkManager owns the interfaces (observed in VM CI).
+            networkd_units = [unit for unit in (
+                "systemd-networkd.service", "systemd-networkd.socket",
+                "systemd-networkd-wait-online.service",
+            ) if (root / "usr/lib/systemd/system" / unit).is_file()]
+            if networkd_units:
+                run(["systemctl", "--root", root, "disable", *networkd_units])
         run(["systemctl", "--root", root, "enable", "NetworkManager.service", profile["display_manager"]])
         run(["systemctl", "--root", root, "set-default", "graphical.target"])
         # setfiles works with an explicit policy even when the installer's kernel

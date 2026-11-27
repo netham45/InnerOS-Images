@@ -24,7 +24,7 @@ RUN dnf -y --setopt=install_weak_deps=False install \
         cpio createrepo_c curl-minimal dbus-broker debian-keyring distribution-gpg-keys dnf5 dnf5-plugins \
         dosfstools dpkg e2fsprogs erofs-utils findutils gawk glibc-langpack-en \
         gnupg2 grep gzip iproute iputils keyutils kmod less libseccomp \
-        openssl ostree podman policycoreutils python3 qemu-img rsync sed \
+        openssl ostree podman policycoreutils python3 python3-pefile qemu-img rsync sed \
         shadow-utils skopeo squashfs-tools systemd systemd-networkd \
         systemd-resolved systemd-udev tar ubu-keyring util-linux xfsprogs xz zstd \
     && dnf clean all
