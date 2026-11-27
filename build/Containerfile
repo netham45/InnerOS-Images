@@ -42,6 +42,7 @@ RUN test -n "${MKOSI_COMMIT}" \
     && install -m 0755 builddir/mkosi /usr/bin/mkosi \
     && mkdir -p /usr/share/licenses/mkosi \
     && cp -a LICENSES /usr/share/licenses/mkosi/ \
+    && cd / \
     && rm -rf /tmp/mkosi.tar.gz /tmp/mkosi-src \
     && mkosi --version \
     && test -f /usr/share/keyrings/debian-archive-keyring.gpg \
