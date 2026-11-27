@@ -18,3 +18,6 @@ dracut --force --no-hostonly --no-hostonly-cmdline \
     "$output/initrd.img" "$kernel_version"
 cp "/usr/lib/modules/$kernel_version/vmlinuz" "$output/vmlinuz"
 printf '%s\n' "$kernel_version" > "$output/kernel-version"
+# Dracut defaults to 0600. These generic CI boot files contain no credentials;
+# the unprivileged Actions artifact uploader must be able to read them.
+chmod 0644 "$output/vmlinuz" "$output/initrd.img" "$output/kernel-version"
