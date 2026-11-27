@@ -1,0 +1,10 @@
+/build-work/
+/dist/
+/test-output/
+__pycache__/
+*.py[cod]
+*.img
+*.raw
+*.qcow2
+*.squashfs
+/.venv/
