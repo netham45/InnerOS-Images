@@ -54,6 +54,10 @@ source_digest=$(skopeo inspect --override-arch amd64 --override-os linux \
 resolved_image="ghcr.io/ublue-os/bazzite@$source_digest"
 podman pull --arch amd64 "$resolved_image"
 
+# Alongside installation first clears an existing boot directory. This is a
+# freshly formatted disk, so provide that directory before invoking bootc.
+mkdir -p "$target/boot"
+
 # Use the installer bundled in the actual upstream image so its OSTree,
 # SELinux, and bootc configuration stay matched. Alongside mode preserves the
 # explicitly reserved build cache on this otherwise freshly formatted target.

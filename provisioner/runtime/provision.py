@@ -204,6 +204,14 @@ def install_mkosi(config: dict, target: Path, work: Path) -> dict:
         raise ProvisionError("Unexpected collision between generated root and installer work files")
     for entry in entries:
         entry.rename(target / entry.name)
+    # The directory inode itself is not moved. In particular, preserve its
+    # SELinux root_t label on the physical filesystem root, as well as any ACLs.
+    root_stat = rootfs.stat()
+    os.chown(target, root_stat.st_uid, root_stat.st_gid)
+    os.chmod(target, stat.S_IMODE(root_stat.st_mode))
+    for attribute in os.listxattr(rootfs, follow_symlinks=False):
+        os.setxattr(target, attribute, os.getxattr(rootfs, attribute, follow_symlinks=False),
+                    follow_symlinks=False)
     return {"method": "direct", "root": "/", "init": "/sbin/init"}
 
 
@@ -332,10 +340,17 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: 
         # has SELinux disabled. restorecon would silently do nothing in that case.
         contexts = "/etc/selinux/targeted/contexts/files/file_contexts"
         if chroot(root, "/usr/bin/test", "-f", contexts, check=False).returncode == 0:
+            policy_directory = root / "etc/selinux/targeted/policy"
+            policies = [path.name for path in policy_directory.glob("policy.*")
+                        if path.name.removeprefix("policy.").isdigit()]
+            if not policies:
+                raise ProvisionError("SELinux contexts exist but the target's binary policy is missing")
+            policy_name = max(policies, key=lambda name: int(name.removeprefix("policy.")))
+            binary_policy = "/etc/selinux/targeted/policy/" + policy_name
             paths = ["/etc", "/home"]
             if chroot(root, "/usr/bin/test", "-d", "/var/home", check=False).returncode == 0:
                 paths.append("/var/home")
-            chroot(root, "/usr/sbin/setfiles", "-F", "-m", contexts, *paths)
+            chroot(root, "/usr/sbin/setfiles", "-F", "-m", "-c", binary_policy, contexts, *paths)
         return release
 
 
