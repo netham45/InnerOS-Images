@@ -55,6 +55,7 @@ COPY build/rootfs/ /
 COPY --from=test-kernel /artifacts/ /opt/inneros-ci/
 
 RUN chmod 0755 /usr/lib/inneros/init /usr/lib/inneros/provision-failed \
+        /usr/share/inneros/profiles/seed-ubuntu-snaps.sh \
     && mkdir -p /mnt/inneros-rw /mnt/inneros-root /mnt/config /mnt/target \
         /proc /sys /dev /run /tmp /var/tmp /var/lib/dbus \
     && chmod 1777 /tmp /var/tmp \

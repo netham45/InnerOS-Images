@@ -1,16 +1,38 @@
 """Verify that package evidence reflects the files that will ship in the root."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "provisioner/runtime"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "provisioner/runtime"))
+import provision
 from profile_checks import UBUNTU_SNAPS, ubuntu_snap_seed, venus_files
 
 
 class TemplateChecks(unittest.TestCase):
+    def test_mkosi_uses_an_executable_copy_of_the_hook_on_the_target(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            work = root / "target" / ".inneros-work"
+            work.mkdir(parents=True)
+
+            def inspect_command(args, **kwargs):
+                profile = args[args.index("--directory") + 1]
+                self.assertEqual(profile, work / "project/kubuntu")
+                self.assertTrue(os.access(profile.parent / "seed-ubuntu-snaps.sh", os.X_OK))
+                raise provision.ProvisionError("stop before building")
+
+            with patch.object(provision, "PROFILE_ROOT", ROOT / "profiles"), \
+                 patch.object(provision, "run", side_effect=inspect_command), \
+                 self.assertRaisesRegex(provision.ProvisionError, "stop before building"):
+                provision.install_mkosi({"profile": "kubuntu", "hostname": "inneros",
+                                         "timezone": "Etc/UTC", "packages": []}, work.parent, work)
+
     def test_icd_references_the_actual_installed_library(self):
         for distro, json_name, libdir in (
             ("ubuntu", "virtio_icd.json", "usr/lib/x86_64-linux-gnu"),

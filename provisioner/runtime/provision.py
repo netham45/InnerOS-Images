@@ -200,9 +200,9 @@ def completed_install(device: Path, signatures: list[dict], digest: str, profile
 
 
 def install_mkosi(config: dict, target: Path, work: Path) -> dict:
-    project = RUNTIME_ROOT / "project"
-    if project.exists():
-        shutil.rmtree(project)
+    # mkosi executes post-install hooks; an initramfs can mount /run noexec.
+    # copytree's default copy2 preserves the hook's executable mode.
+    project = work / "project"
     shutil.copytree(PROFILE_ROOT, project)
     output = work / "output"
     workspace = work / "workspace"

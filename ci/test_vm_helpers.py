@@ -1,6 +1,7 @@
 """Unit tests for host/guest path isolation; executed in GitHub Actions."""
 
 import importlib.util
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import tempfile
@@ -121,6 +122,19 @@ class VMTransportTests(unittest.TestCase):
         command = vm.qemu_command("vmlinuz", "initrd", "root=/dev/vda", disks, "tcg", 4096, 2)
         devices = [value for value in command if value.startswith("virtio-blk-pci,")]
         self.assertEqual(devices, [f"virtio-blk-pci,drive=disk{index}" for index in range(4)])
+
+
+class PackagePolicyTests(unittest.TestCase):
+    def test_documented_hard_dependencies_are_not_filtered(self):
+        required = {
+            "ubuntu": ("grub2-common",),
+            "fedora": ("kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "dracut"),
+        }
+        for distribution, packages in required.items():
+            patterns = vm.excluded_package_patterns(distribution)
+            for package in packages:
+                with self.subTest(distribution=distribution, package=package):
+                    self.assertFalse(any(fnmatchcase(package, pattern) for pattern in patterns))
 
 
 class PersistentBootEvidenceTests(unittest.TestCase):

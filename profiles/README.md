@@ -18,12 +18,17 @@ assembly; the APT pins and Fedora DNF exclusions are build-sandbox-only.
 They omit optional kernel images, loader packages, initramfs builders,
 firmware and microcode without removing dependencies from an installed
 root. Userspace packages such as `linux-libc-dev`, Fedora `kernel-headers`,
-`kernel-tools` and `grub-common` are not kernel payloads. No hard kernel-image
-dependency is permitted in the four direct-root defaults: if an upstream
-dependency changes, record the exact package and dependency chain before
-making a narrow exception. Bazzite is intentionally exempt; its native bootc
-deployment and BLS entries use its upstream kernel and initramfs. The distro
-package databases and normal upgrade configuration remain intact.
+`kernel-tools` and `grub-common` are not kernel payloads. APT direct roots
+exclude distro kernel images and platform-specific GRUB packages. Kubuntu
+retains `grub2-common`, required by `kubuntu-desktop` via
+`plymouth-theme-kubuntu-logo`. Fedora Workstation retains documented hard
+dependencies: `virtualbox-guest-additions` requires a `kernel` provider;
+the stock `kernel` package requires matching `kernel-core`, `kernel-modules`
+and `kernel-modules-core`. `plymouth` requires `plymouth-scripts`, which
+requires `dracut`; `kernel-core` also requires `dracut`. These packages are
+inventoried but are not used to boot the InnerOS root. Bazzite is exempt from
+these exclusions: native bootc and BLS use its upstream kernel and initramfs.
+The distro package databases and normal upgrade configuration remain intact.
 
 Ubuntu and Kubuntu select NetworkManager with Netplan and seed `snapd`, `core`,
 `bare`, `core26`, `gnome-core26`, `mesa-2604`, `gtk-common-themes` and `firefox`
