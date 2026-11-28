@@ -10,19 +10,21 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "provisioner/runtime"))
 from config import ConfigError, config_digest, load_config, validate_config
 
+PASSWORD_HASH = "$6$test$" + "a" * 86
+
 
 def example():
     return {
         "schema_version": 1, "profile": "debian",
         "target": {"device": "/dev/disk/by-id/virtio-INNEROS_TARGET", "allow_format": True},
-        "user": {"name": "inneros"},
+        "user": {"name": "inneros", "password_hash": PASSWORD_HASH},
     }
 
 
 class ConfigurationTests(unittest.TestCase):
-    def test_defaults_do_not_enable_passwordless_login(self):
+    def test_normalization_keeps_the_supplied_password_hash(self):
         config = validate_config(example())
-        self.assertEqual(config["user"]["password_hash"], "!")
+        self.assertEqual(config["user"]["password_hash"], PASSWORD_HASH)
         self.assertEqual(config["user"]["ssh_authorized_keys"], [])
         self.assertEqual(config["on_success"], "poweroff")
 
@@ -56,12 +58,26 @@ class ConfigurationTests(unittest.TestCase):
                 with self.assertRaises(ConfigError):
                     validate_config(data)
 
-    def test_plaintext_empty_or_multiline_passwords_are_rejected(self):
-        for value in ("password", "", "$6$abc\ncommand", False):
+    def test_plaintext_locked_empty_malformed_or_multiline_passwords_are_rejected(self):
+        for value in ("password", "", "!", "*", "$6$abc\ncommand", "$6$abc$short", False, None):
             data = example()
             data["user"]["password_hash"] = value
             with self.assertRaises(ConfigError):
                 validate_config(data)
+
+    def test_password_is_required_even_with_an_ssh_key(self):
+        data = example()
+        del data["user"]["password_hash"]
+        data["user"]["ssh_authorized_keys"] = ["ssh-ed25519 AAAA sample"]
+        with self.assertRaisesRegex(ConfigError, "user.password_hash"):
+            validate_config(data)
+
+    def test_yescrypt_and_sha512_crypt_with_rounds_are_accepted(self):
+        for value in ("$y$j9T$test$" + "a" * 43, "$6$rounds=10000$test$" + "a" * 86):
+            with self.subTest(value=value):
+                data = example()
+                data["user"]["password_hash"] = value
+                self.assertEqual(validate_config(data)["user"]["password_hash"], value)
 
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaises(ConfigError):
@@ -106,7 +122,12 @@ class ConfigurationTests(unittest.TestCase):
         profiles = json.loads((ROOT / "profiles/profiles.json").read_text())["profiles"]
         for name, metadata in profiles.items():
             with self.subTest(profile=name):
-                config = load_config((ROOT / "examples" / f"{name}.json").read_bytes())
+                source = (ROOT / "examples" / f"{name}.json").read_bytes()
+                with self.assertRaisesRegex(ConfigError, "user.password_hash"):
+                    load_config(source)
+                data = json.loads(source)
+                data["user"]["password_hash"] = PASSWORD_HASH
+                config = validate_config(data)
                 self.assertEqual(config["profile"], name)
                 self.assertGreaterEqual(metadata["minimum_disk_gib"], 16)
                 self.assertTrue(metadata["expected_executables"])

@@ -12,13 +12,18 @@ Bazzite is installed from its official OCI image using its own bootc installer.
 There are no PS5 kernels, drivers, or hardware-specific services added to the
 installed distributions.
 
-## Three drives
+## Installer drives
 
 | Drive | Access | Contents |
 | --- | --- | --- |
 | Provisioner | Read-only | `provisioner.squashfs`: systemd, mkosi, APT/DNF, bootc installation tools |
-| Configuration | Read-only | An ext4 image labeled `INNEROS_CONFIG`, with `provision.json` at its root |
+| Configuration | Read-only | A raw JSON frame or an ext4 image labeled `INNEROS_CONFIG` with `provision.json` |
 | Target | Read/write | An explicitly selected, initially blank whole block device |
+| Result (optional) | Read/write | A raw JSON frame with the installation outcome, for launchers without an ext4 reader |
+
+See [raw installer devices](docs/raw-devices.md) for the kernel arguments and
+byte format. The installer never writes `/etc/fstab`; InnerOS mounts the root
+and manages swap and root growth in the core.
 
 ```mermaid
 flowchart TD
@@ -40,17 +45,19 @@ ACLs, and extended attributes without making a second full copy.
 
 | Config `profile` | Upstream source | Desktop | Minimum target |
 | --- | --- | --- | --- |
-| `debian` | Debian 13 / `trixie` repositories | GNOME desktop task | 24 GiB |
-| `ubuntu` | Ubuntu 26.04 LTS / `resolute` repositories | `ubuntu-desktop` | 32 GiB |
-| `kubuntu` | Ubuntu 26.04 LTS / `resolute` repositories | `kubuntu-desktop` | 32 GiB |
-| `fedora` | Fedora 45 repositories | Workstation / GNOME | 32 GiB |
+| `kubuntu` | Ubuntu 26.04 LTS / `resolute` repositories | `kubuntu-desktop` | 40 GiB |
+| `ubuntu` | Ubuntu 26.04 LTS / `resolute` repositories | `ubuntu-desktop` | 40 GiB |
+| `debian` | Debian 13 / `trixie` repositories | GNOME desktop task | 32 GiB |
+| `fedora` | Fedora 45 repositories | Workstation / GNOME | 40 GiB |
 | `bazzite` | `ghcr.io/ublue-os/bazzite:stable` | Upstream KDE image | 80 GiB |
 
-Package profiles include their desktop task/metapackage/group and recommended
-packages. They are native package installations, not byte-for-byte copies of a
-vendor installer ISO. Snap/Flatpak applications normally provisioned by a
-distro's first-run tools may still need downloading after boot. Upstream package
-updates remain available through the installed native package manager.
+Package profiles keep their upstream desktop task/metapackage/group and
+recommended userspace. Direct roots omit optional boot payloads and explicitly
+include the Mesa Virtio Vulkan ICD. Debian 13 ships it, but its stock Mesa 25.0
+is below the supported Venus baseline: do not expect accelerated Vulkan there.
+Kubuntu and Ubuntu use Netplan with NetworkManager and include a signed Firefox
+snap seed with all base and content snaps. Bazzite retains its upstream image.
+See [template details](profiles/README.md) for package policy and disk sizing.
 
 **Bazzite has a different boot contract.** A native OSTree installation does
 not put `/sbin/init` at the physical filesystem root. The backend preserves its
@@ -69,7 +76,8 @@ workflow** requests. It has four stages:
    shell syntax checks, and ShellCheck.
 2. **Build:** build the Fedora-based provisioner, pack it into SquashFS, and
    generate a separate stock kernel/initramfs for the VM harness.
-3. **Install and boot:** a matrix covering all five full desktop profiles.
+3. **Install and boot:** a matrix covering all five desktop profiles and a
+   core-like Kubuntu run with raw config/result devices and no disk serials.
    Each job starts QEMU with the real SquashFS, read-only config image, and a
    freshly created target. Package installation happens inside that VM. The
    job verifies the resulting filesystem and package database, then starts a
@@ -77,7 +85,7 @@ workflow** requests. It has four stages:
    reaches the test target and persists a success result. Native Bazzite can
    intentionally reboot after its first hardware setup; its test follows the
    current BLS entry and deployment for at most three target boots, within one
-   shared fifteen-minute deadline. The other four profiles use one target boot.
+   shared fifteen-minute deadline. Each direct-root job uses one target boot.
 4. **All selected installation tests passed:** a required aggregate result;
    it fails if validation, the build, or any selected VM test fails.
 
@@ -104,9 +112,9 @@ from the currently selected deployment after booting it; copied success files
 cannot satisfy that requirement. Temporary test files are removed from every
 deployment copy before an optional disk export.
 
-The manual workflow lets you select one profile or all five, and optionally
-upload installed disks. Default runs test **all five**. A single-profile run is
-not evidence that the other profiles passed.
+The manual workflow lets you select one profile, the core-like run, or all
+six, and optionally upload installed disks. A focused run is not evidence
+that the other jobs passed.
 
 ### Downloadable artifacts
 
@@ -122,7 +130,7 @@ not evidence that the other profiles passed.
 | `build.log` | Image build log |
 
 Every matrix job uploads `vm-evidence-<profile>-<commit>` with serial logs,
-configuration, installed OS/package evidence, and JSON/JUnit reports, including
+configuration, full versioned package inventories, and JSON/JUnit reports, including
 on failure. Optional `installed-<profile>-<commit>` artifacts contain the tested
 target as QCOW2 after the test-only files are removed.
 
@@ -133,7 +141,8 @@ See [CI details and the limits of its assertions](ci/README.md).
 ## Make a configuration drive
 
 On a Linux machine with Python 3 and `e2fsprogs`, copy one of the
-[examples](examples/) and edit it. For example:
+[examples](examples/) and edit it. Add a `user.password_hash` field under `user`
+before using an example.
 
 ```json
 {
@@ -173,13 +182,11 @@ The target is formatted as a whole-device ext4 filesystem, without a partition
 table, ESP, or bootloader. After successful provisioning the VM/Linux instance
 powers off. Have the launcher use `target.img` as the root on its next start.
 
-The examples deliberately do not contain a reusable password. Set a password
-hash or add your SSH public key before installation. To create a SHA-512 password
-hash interactively, run `openssl passwd -6` and put its output in
-`user.password_hash`. With no hash, password login for the new account is locked.
-The root account is locked. SSH is enabled when authorized keys are supplied.
-SSH keys alone allow login but do not satisfy sudo's password prompt; set
-`user.password_hash` as well when the account needs administrator access.
+The installer requires a **non-locked password hash** for the login user, even
+with SSH keys. To generate one interactively, run `openssl passwd -6` and put
+its output in `user.password_hash`; do not put plaintext in the JSON. The root
+account stays locked and no autologin is configured. SSH is enabled only when
+authorized keys are supplied.
 
 ### Configuration fields
 
@@ -192,14 +199,14 @@ SSH keys alone allow login but do not satisfy sudo's password prompt; set
 | `target.serial` | Optional; require this exact disk serial in addition to its path |
 | `hostname` | `inneros` |
 | `timezone` | `Etc/UTC` |
-| `user.name` | `inneros` if the entire `user` object is omitted |
+| `user.name` | Required; name for the new local account |
 | `user.admin` | `true`; password-authenticated sudo, not passwordless sudo |
-| `user.password_hash` | Locked by default; SHA-512 or yescrypt hash accepted |
+| `user.password_hash` | Required SHA-512-crypt or yescrypt hash |
 | `user.ssh_authorized_keys` | Empty list |
 | `packages` | Additional package names for the four mkosi profiles |
 | `release` | Optional mkosi release override; the matrix tests the profile's default release |
 | `bazzite_image` | Official Bazzite KDE tag or SHA-256 digest; only valid for Bazzite |
-| `on_success` | `poweroff`; `stay` leaves the provisioner running for inspection |
+| `on_success` | `poweroff`; `stay` is available only without a raw result device |
 
 The machine-readable format is [schema/provision.schema.json](schema/provision.schema.json).
 The shared Python validator additionally checks disk paths, SSH keys, and
@@ -244,9 +251,8 @@ kernel modules; its init bootstrap needs tmpfs and overlayfs immediately.
 The installer uses DHCP on Ethernet interfaces named `en*` or `eth*`; adjust
 `build/rootfs/etc/systemd/network/20-inneros.network` if the cooperative kernel
 uses another interface name. The kernel must supply working block and network
-drivers. The target distributions retain their stock services and may install
-stock kernel packages as dependencies of a desktop task; those kernels are not
-selected by the conventional InnerOS boot path.
+drivers. The direct roots omit optional distro kernel payloads; Bazzite
+retains its native kernel and initramfs for upstream deployment semantics.
 
 QEMU tests exercise the installer, package installation, filesystem metadata,
 and userspace startup. They do not test the PS5 cooperative kernel, GameOS

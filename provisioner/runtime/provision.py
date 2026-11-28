@@ -16,7 +16,9 @@ import subprocess
 import sys
 import time
 
-from config import ConfigError, config_digest, device_path, load_config
+from config import MAX_CONFIG_BYTES, ConfigError, config_digest, device_path, load_config
+from profile_checks import ubuntu_snap_seed, venus_files
+from raw_devices import DEVICE_BYTES, read_raw_config, write_raw_result
 
 PROFILE_ROOT = Path("/usr/share/inneros/profiles")
 CONFIG_ROOT = Path("/mnt/config")
@@ -102,8 +104,10 @@ def wait_for_device(path: str, timeout: int = 60) -> Path:
         time.sleep(1)
 
 
-def find_config_device() -> Path:
-    override = command_line().get("inneros.config")
+def find_config_device(args: dict[str, str]) -> Path:
+    if "inneros.config_raw" in args:
+        return wait_for_device(device_path(args["inneros.config_raw"], "inneros.config_raw"))
+    override = args.get("inneros.config")
     if override:
         return wait_for_device(device_path(override, "inneros.config"))
     deadline = time.monotonic() + 60
@@ -118,64 +122,88 @@ def find_config_device() -> Path:
     raise ProvisionError("No config drive labeled INNEROS_CONFIG (expected provision.json at its root)")
 
 
-def inspect_target(device: Path, config_device: Path, target_config: dict, minimum_gib: int) -> list[dict]:
-    """All checks precede mkfs; no fallback to a first/last enumerated disk."""
+def read_configuration(device: Path, *, raw: bool) -> dict:
+    if raw:
+        with device.open("rb") as stream:
+            return read_raw_config(stream)
+    with mounted(device, CONFIG_ROOT, options="ro,nosuid,nodev,noexec"):
+        source = CONFIG_ROOT / "provision.json"
+        if source.is_symlink() or not source.is_file():
+            raise ConfigError("Config drive must contain a regular provision.json")
+        with source.open("rb") as stream:
+            return load_config(stream.read(MAX_CONFIG_BYTES + 1))
+
+
+def inspect_writable_disk(device: Path, role: str) -> dict:
     identity = block_identity(device)
-    if identity == block_identity(config_device):
-        raise ProvisionError("The config device cannot be the target")
     tree = json.loads(run([
         "lsblk", "--json", "--bytes", "--paths", "--output", "NAME,TYPE,MAJ:MIN,RO,SIZE,SERIAL,MOUNTPOINTS", device,
     ], capture=True).stdout)["blockdevices"]
     if len(tree) != 1:
-        raise ProvisionError("Target did not resolve to exactly one block device")
+        raise ProvisionError(f"{role} did not resolve to exactly one block device")
     disk = tree[0]
     if disk.get("type") not in {"disk", "loop"} or disk.get("children"):
-        raise ProvisionError("Target must be a whole blank device, without partitions or device-mapper users")
+        raise ProvisionError(f"{role} must be a whole blank device, without partitions or device-mapper users")
     if disk.get("ro"):
-        raise ProvisionError("Target is read-only")
+        raise ProvisionError(f"{role} is read-only")
     if disk.get("mountpoints") and any(disk["mountpoints"]):
-        raise ProvisionError("Target is already mounted")
+        raise ProvisionError(f"{role} is already mounted")
     # Check every mount, including the squashfs under the provisioner's overlay.
     for line in Path("/proc/self/mountinfo").read_text().splitlines():
         if line.split()[2] == identity:
-            raise ProvisionError("Target backs a mounted filesystem")
+            raise ProvisionError(f"{role} backs a mounted filesystem")
     sysblock = Path("/sys/dev/block") / identity
     holders = sysblock / "holders"
     if holders.exists() and any(holders.iterdir()):
-        raise ProvisionError("Target is in use by another block device")
+        raise ProvisionError(f"{role} is in use by another block device")
     for line in Path("/proc/swaps").read_text().splitlines()[1:]:
         swap_path = Path(line.split()[0])
         if swap_path.exists() and stat.S_ISBLK(swap_path.stat().st_mode) and block_identity(swap_path) == identity:
-            raise ProvisionError("Target is active swap")
+            raise ProvisionError(f"{role} is active swap")
+    return disk
+
+
+def disk_signatures(device: Path) -> list[dict]:
+    return json.loads(run(["wipefs", "--json", device], capture=True).stdout).get("signatures", [])
+
+
+def inspect_target(device: Path, config_device: Path, target_config: dict, minimum_gib: int) -> list[dict]:
+    """All checks precede mkfs; no fallback to a first/last enumerated disk."""
+    if block_identity(device) == block_identity(config_device):
+        raise ProvisionError("The config device cannot be the target")
+    disk = inspect_writable_disk(device, "Target")
     serial = target_config.get("serial")
     if serial and str(disk.get("serial", "")).strip() != serial:
         raise ProvisionError("Target serial does not match configuration")
     if int(disk["size"]) < minimum_gib * 1024**3:
         raise ProvisionError(f"Target needs at least {minimum_gib} GiB for this profile")
-    signatures = json.loads(run(["wipefs", "--json", device], capture=True).stdout).get("signatures", [])
-    return signatures
+    return disk_signatures(device)
 
 
-def completed_install(device: Path, signatures: list[dict], digest: str, profile: str) -> bool:
+def completed_install(device: Path, signatures: list[dict], digest: str, profile: str) -> dict | None:
     if {item.get("type") for item in signatures} != {"ext4"}:
-        return False
+        return None
     # noload prevents journal replay; checking a previous installation never writes to it.
     with mounted(device, TARGET_ROOT, options="ro,noload", fstype="ext4"):
         marker = TARGET_ROOT / MANIFEST
         if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 1024 * 1024:
-            return False
+            return None
         try:
             saved = json.loads(marker.read_text())
         except (ValueError, OSError):
-            return False
-        return saved.get("state") == "complete" and saved.get("schema_version") == 1 and saved.get("profile") == profile and saved.get("config_sha256") == digest
+            return None
+        if (isinstance(saved, dict) and saved.get("state") == "complete"
+                and saved.get("schema_version") == 1 and saved.get("profile") == profile
+                and saved.get("config_sha256") == digest):
+            return saved
+        return None
 
 
 def install_mkosi(config: dict, target: Path, work: Path) -> dict:
     project = RUNTIME_ROOT / "project"
     if project.exists():
         shutil.rmtree(project)
-    shutil.copytree(PROFILE_ROOT / config["profile"], project)
+    shutil.copytree(PROFILE_ROOT, project)
     output = work / "output"
     workspace = work / "workspace"
     package_cache = work / "packages"
@@ -184,7 +212,7 @@ def install_mkosi(config: dict, target: Path, work: Path) -> dict:
     env = os.environ | {"TMPDIR": str(work / "tmp"), "XDG_CACHE_HOME": str(work / "cache"),
                         "MKOSI_FORCE_USERNS_FALLBACK": "1"}
     args: list[str | Path] = [
-        "mkosi", "--directory", project, "--format=directory", "--output=rootfs",
+        "mkosi", "--directory", project / config["profile"], "--format=directory", "--output=rootfs",
         "--output-directory", output, "--workspace-directory", workspace,
         "--package-cache-dir", package_cache, "--bootable=no",
         "--hostname", config["hostname"], "--timezone", config["timezone"],
@@ -281,13 +309,20 @@ def read_os_release(root: Path) -> dict[str, str]:
     return release
 
 
-def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: str) -> dict:
+def configure_root(config: dict, profile: dict, target: Path, boot: dict) -> dict:
     root = relative_inside(target, boot["root"])
     with chroot_mounts(root, target, boot):
         chroot(root, "/usr/bin/test", "-x", "/sbin/init")
         release = read_os_release(root)
         if release.get("ID") != profile["expected_os_id"]:
             raise ProvisionError(f"Unexpected installed OS ID: {release.get('ID')}")
+        if boot["method"] == "direct":
+            venus_files(root, profile["distribution"])
+            if profile["distribution"] == "ubuntu":
+                ubuntu_snap_seed(root)
+                chroot(root, "/usr/bin/install", "-d", "-m", "0755", "/etc/netplan")
+                write_in_chroot(root, "/etc/netplan/01-network-manager-all.yaml",
+                                "network:\n  version: 2\n  renderer: NetworkManager\n", "0600")
         write_in_chroot(root, "/etc/hostname", config["hostname"] + "\n")
         hosts = (root / "etc/hosts").read_text() if (root / "etc/hosts").exists() else ""
         if "127.0.0.1" not in hosts:
@@ -296,8 +331,6 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: 
         write_in_chroot(root, "/etc/hosts", hosts)
         chroot(root, "/usr/bin/test", "-f", "/usr/share/zoneinfo/" + config["timezone"])
         chroot(root, "/usr/bin/ln", "-snf", "/usr/share/zoneinfo/" + config["timezone"], "/etc/localtime")
-        if boot["method"] == "direct":
-            write_in_chroot(root, "/etc/fstab", f"# Root is mounted by the external InnerOS kernel.\nUUID={uuid} / ext4 defaults 0 1\n")
         write_in_chroot(root, "/etc/machine-id", "")
         chroot(root, "/usr/bin/rm", "-f", "/var/lib/systemd/random-seed")
         chroot(root, "/usr/sbin/usermod", "--lock", "root")
@@ -309,8 +342,7 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: 
         if user["admin"]:
             args += ["--groups", profile["admin_group"]]
         chroot(root, *args, name)
-        if user["password_hash"] not in {"!", "*"}:
-            chroot(root, "/usr/sbin/chpasswd", "--encrypted", input=f"{name}:{user['password_hash']}\n")
+        chroot(root, "/usr/sbin/chpasswd", "--encrypted", input=f"{name}:{user['password_hash']}\n")
         if user["admin"]:
             chroot(root, "/usr/bin/install", "-d", "-m", "0750", "/etc/sudoers.d")
             sudoers = f"/etc/sudoers.d/90-inneros-{name}"
@@ -361,81 +393,115 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: 
         return release
 
 
-def finish(config: dict) -> None:
-    log(f"INNEROS_PROVISION_SUCCESS {config['profile']}")
-    if config["on_success"] == "poweroff":
-        run(["systemctl", "--no-block", "poweroff"])
-    else:
-        log("Installation complete; on_success=stay leaves the provisioner running")
+def stock_fstab(target: Path) -> bytes | None:
+    path = target / "etc/fstab"
+    return path.read_bytes() if path.exists() else None
 
 
-def provision() -> None:
-    if os.geteuid() != 0:
-        raise ProvisionError("Provisioning requires root")
+def provision(config: dict, device: Path, config_device: Path, report: dict, *, verify_fstab: bool) -> dict:
     profiles = json.loads((PROFILE_ROOT / "profiles.json").read_text())["profiles"]
-    config_device = find_config_device()
-    with mounted(config_device, CONFIG_ROOT, options="ro,nosuid,nodev,noexec"):
-        source = CONFIG_ROOT / "provision.json"
-        if source.is_symlink() or not source.is_file():
-            raise ConfigError("Config drive must contain a regular provision.json")
-        with source.open("rb") as stream:
-            config = load_config(stream.read(1024 * 1024 + 1))
-        profile = profiles[config["profile"]]
-        digest = config_digest(config)
-        log(f"Profile {config['profile']}; config digest {digest}; no credentials are logged")
-        device = wait_for_device(config["target"]["device"])
-        signatures = inspect_target(device, config_device, config["target"], profile["minimum_disk_gib"])
-        if signatures:
-            if completed_install(device, signatures, digest, config["profile"]):
-                log("Matching completed installation found; leaving it untouched")
-                finish(config)
-                return
-            raise ProvisionError("Target has existing signatures/data or an incomplete install. Supply a fresh blank image; automatic wiping is intentionally unavailable")
-        log(f"Formatting explicitly selected blank device {device}")
-        mkfs: list[str | Path] = ["mkfs.ext4", "-F", "-L", "INNEROS_ROOT", "-m", "0"]
-        if profile["backend"] == "bootc":
-            mkfs += ["-O", "verity"]
-        run(mkfs + [device])
-        uuid = run(["blkid", "-s", "UUID", "-o", "value", device], capture=True).stdout.strip()
-        with mounted(device, TARGET_ROOT, fstype="ext4", options="noatime"):
-            work = TARGET_ROOT / WORK_NAME
-            work.mkdir(mode=0o700)
-            atomic_json(TARGET_ROOT / ".inneros-installing.json", {
-                "schema_version": 1, "profile": config["profile"], "state": "installing",
-                "config_sha256": digest, "started_at": datetime.now(timezone.utc).isoformat(),
-            })
-            if profile["backend"] == "mkosi":
-                boot = install_mkosi(config, TARGET_ROOT, work)
-            elif profile["backend"] == "bootc":
-                boot = install_bazzite(config, profile, TARGET_ROOT, work)
-            else:
-                raise ProvisionError("Unknown profile backend")
-            release = configure_root(config, profile, TARGET_ROOT, boot, uuid)
-            shutil.rmtree(work)
-            os.sync()
-            atomic_json(TARGET_ROOT / MANIFEST, {
-                "schema_version": 1, "state": "complete", "profile": config["profile"],
-                "config_sha256": digest, "root_uuid": uuid, "boot": boot,
-                "os_release": release, "hostname": config["hostname"],
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-            })
-            (TARGET_ROOT / ".inneros-installing.json").unlink()
-            os.sync()
-    finish(config)
+    profile = profiles[config["profile"]]
+    digest = report["config_sha256"]
+    log(f"Profile {config['profile']}; config digest {digest}; no credentials are logged")
+    signatures = inspect_target(device, config_device, config["target"], profile["minimum_disk_gib"])
+    if signatures:
+        manifest = completed_install(device, signatures, digest, config["profile"])
+        if manifest is not None:
+            log("Matching completed installation found; leaving it untouched")
+            return manifest
+        raise ProvisionError("Target has existing signatures/data or an incomplete install. Supply a fresh blank image; automatic wiping is intentionally unavailable")
+    log(f"Formatting explicitly selected blank device {device}")
+    mkfs: list[str | Path] = ["mkfs.ext4", "-F", "-L", "INNEROS_ROOT", "-m", "0"]
+    if profile["backend"] == "bootc":
+        mkfs += ["-O", "verity"]
+    run(mkfs + [device])
+    uuid = run(["blkid", "-s", "UUID", "-o", "value", device], capture=True).stdout.strip()
+    with mounted(device, TARGET_ROOT, fstype="ext4", options="noatime"):
+        work = TARGET_ROOT / WORK_NAME
+        work.mkdir(mode=0o700)
+        atomic_json(TARGET_ROOT / ".inneros-installing.json", {
+            "schema_version": 1, "profile": config["profile"], "state": "installing",
+            "config_sha256": digest, "started_at": datetime.now(timezone.utc).isoformat(),
+        })
+        if profile["backend"] == "mkosi":
+            boot = install_mkosi(config, TARGET_ROOT, work)
+        elif profile["backend"] == "bootc":
+            boot = install_bazzite(config, profile, TARGET_ROOT, work)
+        else:
+            raise ProvisionError("Unknown profile backend")
+        report["boot"] = boot
+        check_fstab = verify_fstab and boot["method"] == "direct"
+        if check_fstab:
+            fstab = stock_fstab(TARGET_ROOT)
+        release = configure_root(config, profile, TARGET_ROOT, boot)
+        report["os_release"] = release
+        if check_fstab and stock_fstab(TARGET_ROOT) != fstab:
+            raise ProvisionError("/etc/fstab differs from the stock mkosi output")
+        shutil.rmtree(work)
+        os.sync()
+        manifest = {
+            "schema_version": 1, "state": "complete", "profile": config["profile"],
+            "config_sha256": digest, "root_uuid": uuid, "boot": boot,
+            "os_release": release, "hostname": config["hostname"],
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        }
+        atomic_json(TARGET_ROOT / MANIFEST, manifest)
+        (TARGET_ROOT / ".inneros-installing.json").unlink()
+        os.sync()
+    return manifest
 
 
 def main() -> int:
     RUNTIME_ROOT.mkdir(parents=True, exist_ok=True)
     with (RUNTIME_ROOT / "provision.lock").open("w") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        args = command_line()
+        raw_result = "inneros.result_raw" in args
+        result_device = None
+        report = {"schema_version": 1, "state": "failed", "profile": None,
+                  "config_sha256": None, "os_release": None, "boot": None}
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            provision()
-            return 0
-        except (ConfigError, ProvisionError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
-            log(f"INNEROS_PROVISION_FAILED: {exc}")
-            # Do not pretend a partial image is bootable. The failure service
-            # powers off under CI only; interactive use stays up for diagnosis.
-            return 1
+            if os.geteuid() != 0:
+                raise ProvisionError("Provisioning requires root")
+            raw_config = "inneros.config_raw" in args
+            if raw_config and "inneros.config" in args:
+                raise ConfigError("Use either inneros.config_raw or inneros.config, not both")
+            if raw_result:
+                candidate = wait_for_device(device_path(args["inneros.result_raw"], "inneros.result_raw"))
+                disk = inspect_writable_disk(candidate, "Result device")
+                if int(disk["size"]) < DEVICE_BYTES or disk_signatures(candidate):
+                    raise ProvisionError(f"Result device must be blank and at least {DEVICE_BYTES} bytes")
+                result_device = candidate
+            config_device = find_config_device(args)
+            if result_device is not None and block_identity(result_device) == block_identity(config_device):
+                result_device = None
+                raise ProvisionError("The config device cannot be the result device")
+            config = read_configuration(config_device, raw=raw_config)
+            report.update(profile=config["profile"], config_sha256=config_digest(config))
+            device = wait_for_device(config["target"]["device"])
+            if result_device is not None and block_identity(result_device) == block_identity(device):
+                result_device = None
+                raise ProvisionError("The result device cannot be the target")
+            report = provision(config, device, config_device, report, verify_fstab=args.get("inneros.test") == "1")
+        except (ProvisionError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+            report["error"] = str(exc)[:4096]
+
+        complete = report["state"] == "complete"
+        if result_device is not None:
+            try:
+                write_raw_result(result_device, report)
+            except (OSError, ValueError) as exc:
+                log(f"INNEROS_PROVISION_FAILED: cannot publish raw result: {exc}")
+                complete = False
+        if complete:
+            log(f"INNEROS_PROVISION_SUCCESS {report['profile']}")
+        elif "error" in report:
+            log(f"INNEROS_PROVISION_FAILED: {report['error']}")
+        if raw_result or (complete and config["on_success"] == "poweroff"):
+            run(["systemctl", "--no-block", "poweroff"])
+        elif complete:
+            log("Installation complete; on_success=stay leaves the provisioner running")
+        return 0 if complete else 1
 
 
 if __name__ == "__main__":

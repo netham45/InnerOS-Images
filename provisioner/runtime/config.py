@@ -10,6 +10,10 @@ from typing import Any
 
 PROFILES = {"debian", "ubuntu", "kubuntu", "fedora", "bazzite"}
 MAX_CONFIG_BYTES = 1024 * 1024
+PASSWORD_HASH = re.compile(
+    r"\$(?:6\$(?:rounds=[1-9][0-9]{3,8}\$)?[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}"
+    r"|y\$[A-Za-z0-9./]{1,11}\$[A-Za-z0-9./]{1,86}\$[A-Za-z0-9./]{43})"
+)
 
 
 class ConfigError(ValueError):
@@ -73,7 +77,7 @@ def validate_config(raw: Any) -> dict:
     timezone = _string(raw.get("timezone", "Etc/UTC"), "timezone", r"[A-Za-z0-9_+/-]+")
     if timezone.startswith("/") or ".." in PurePosixPath(timezone).parts:
         raise ConfigError("timezone must be a relative zoneinfo name")
-    user = _object(raw.get("user", {"name": "inneros"}), "user", {
+    user = _object(raw.get("user"), "user", {
         "name", "admin", "password_hash", "ssh_authorized_keys",
     })
     username = _string(user.get("name"), "user.name", r"[a-z_][a-z0-9_-]{0,30}", 31)
@@ -82,12 +86,9 @@ def validate_config(raw: Any) -> dict:
     admin = user.get("admin", True)
     if type(admin) is not bool:
         raise ConfigError("user.admin must be a boolean")
-    password_hash = user.get("password_hash", "!")
-    if not isinstance(password_hash, str) or not (
-        password_hash in {"!", "*"}
-        or re.fullmatch(r"\$(?:6|y)\$[A-Za-z0-9./$=,-]{12,512}", password_hash)
-    ):
-        raise ConfigError("user.password_hash must be a SHA-512/yescrypt hash, or ! for a locked password")
+    password_hash = user.get("password_hash")
+    if not isinstance(password_hash, str) or not PASSWORD_HASH.fullmatch(password_hash):
+        raise ConfigError("user.password_hash must be a SHA-512-crypt or yescrypt hash; locked passwords are not accepted")
     keys = user.get("ssh_authorized_keys", [])
     if not isinstance(keys, list) or len(keys) > 64:
         raise ConfigError("user.ssh_authorized_keys must be a list of at most 64 public keys")

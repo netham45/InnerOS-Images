@@ -77,7 +77,7 @@ class TargetSafetyTests(unittest.TestCase):
 
     def test_non_ext4_is_not_considered_a_completed_install(self):
         with patch.object(provision, "mounted") as mounted:
-            self.assertFalse(provision.completed_install(Path("/dev/vdc"), [{"type": "gpt"}], "digest", "debian"))
+            self.assertIsNone(provision.completed_install(Path("/dev/vdc"), [{"type": "gpt"}], "digest", "debian"))
             mounted.assert_not_called()
 
 

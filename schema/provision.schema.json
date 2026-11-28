@@ -6,7 +6,8 @@
   "required": [
     "schema_version",
     "profile",
-    "target"
+    "target",
+    "user"
   ],
   "properties": {
     "schema_version": {
@@ -67,7 +68,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "name"
+        "name",
+        "password_hash"
       ],
       "properties": {
         "name": {
@@ -80,8 +82,8 @@
         },
         "password_hash": {
           "type": "string",
-          "pattern": "^(?:[!*]|\\$(?:6|y)\\$[A-Za-z0-9./$=,-]{12,512})$",
-          "description": "SHA-512 or yescrypt hash; default ! locks password login. Never plaintext."
+          "pattern": "^\\$(?:6\\$(?:rounds=[1-9][0-9]{3,8}\\$)?[A-Za-z0-9./]{1,16}\\$[A-Za-z0-9./]{86}|y\\$[A-Za-z0-9./]{1,11}\\$[A-Za-z0-9./]{1,86}\\$[A-Za-z0-9./]{43})$",
+          "description": "Required non-locked SHA-512-crypt or yescrypt hash. Never plaintext."
         },
         "ssh_authorized_keys": {
           "type": "array",

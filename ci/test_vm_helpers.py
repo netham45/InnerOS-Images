@@ -57,7 +57,8 @@ class InstallationManifestTests(unittest.TestCase):
         self.config = {
             "schema_version": 1, "profile": "kubuntu",
             "target": {"device": "/dev/disk/by-id/virtio-INNEROS_TARGET", "allow_format": True},
-            "hostname": "inneros-ci-kubuntu", "user": {"name": "inneros"},
+            "hostname": "inneros-ci-kubuntu",
+            "user": {"name": "inneros", "password_hash": "$6$test$" + "a" * 86},
         }
         self.manifest = {
             "schema_version": 1, "state": "complete", "profile": "kubuntu",
@@ -114,6 +115,14 @@ class NativeBootRetryTests(unittest.TestCase):
             vm.require_boot_retry({"method": "direct"}, {"method": "direct"}, set(), 1, 1)
 
 
+class VMTransportTests(unittest.TestCase):
+    def test_raw_disks_have_no_serials(self):
+        disks = [(f"drive-{index}.raw", None, index < 2) for index in range(4)]
+        command = vm.qemu_command("vmlinuz", "initrd", "root=/dev/vda", disks, "tcg", 4096, 2)
+        devices = [value for value in command if value.startswith("virtio-blk-pci,")]
+        self.assertEqual(devices, [f"virtio-blk-pci,drive=disk{index}" for index in range(4)])
+
+
 class PersistentBootEvidenceTests(unittest.TestCase):
     def test_missing_result_does_not_count_as_passed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -124,6 +133,20 @@ class PersistentBootEvidenceTests(unittest.TestCase):
             expected = {"status": "passed", "profile": "bazzite", "pid1": "systemd"}
             (probe / "boot-result.json").write_text(json.dumps(expected))
             self.assertEqual(vm.read_boot_result(deployment, "bazzite"), expected)
+
+    def test_kubuntu_result_requires_networkmanager_ethernet_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deployment = Path(directory)
+            probe = deployment / "etc/inneros-ci"
+            probe.mkdir(parents=True)
+            path = probe / "boot-result.json"
+            result = {"status": "passed", "profile": "kubuntu", "pid1": "systemd"}
+            path.write_text(json.dumps(result))
+            with self.assertRaisesRegex(RuntimeError, "NetworkManager-managed Ethernet"):
+                vm.read_boot_result(deployment, "kubuntu")
+            result["ethernet"] = "NetworkManager"
+            path.write_text(json.dumps(result))
+            self.assertEqual(vm.read_boot_result(deployment, "kubuntu"), result)
 
     def test_failed_or_wrong_profile_result_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as directory:

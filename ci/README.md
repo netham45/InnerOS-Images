@@ -4,9 +4,9 @@ The workflow builds one `provisioner.squashfs`, then downloads that exact artifa
 into each distro test job. The installation runs **inside QEMU**. It is not a
 host-side mkosi build passed off as an installer test.
 
-Every push to `main` and every pull request tests all five profiles. A manual
-`workflow_dispatch` run can select a single profile or `all`. None of the five
-uses `continue-on-error`.
+Every push to `main` and every pull request tests all five profiles and a
+core-like Kubuntu run. A manual `workflow_dispatch` can select any one job or
+`all`. None uses `continue-on-error`.
 
 ## Test sequence
 
@@ -15,17 +15,26 @@ uses `continue-on-error`.
    `scripts/make-config.py`, and a new 96 GiB sparse, entirely blank target image.
 3. Boot the SquashFS as `/dev/vda` with the config as `/dev/vdb` and the target as
    `/dev/vdc`. The guest selects the target by its `INNEROS_TARGET` virtio serial;
-   the config never relies on a guessed `/dev/vd*` target name.
+   the config never relies on a guessed `/dev/vd*` target name in these jobs.
+   The core-like job instead uses raw devices, adds `/dev/vdd` for the result,
+   omits all disk serials, and explicitly selects `/dev/vdc`.
 4. Require a successful guest exit and a complete `/.inneros-install.json` on
    the target, matching the exact profile and normalized configuration digest.
-   Confirm the config image's bytes are unchanged.
+   Confirm the config image's bytes are unchanged and compare the raw result
+   with the manifest in the core-like job. For direct roots, the provisioner
+   also compares `/etc/fstab` byte-for-byte with stock mkosi output before
+   publishing the manifest.
 5. Inspect the actual installed root: `/sbin/init`, `/etc/os-release`, each
-   profile's required native packages and executables, hostname and user.
+   profile's required native packages and executables, hostname and login hash.
+   Record the full versioned package inventory and Venus ICD files; assert
+   direct-root boot-payload exclusions and inventory the Ubuntu snap seed.
 6. Inject a temporary test service into the installed root's `/etc`. Boot the
    target as the VM's only disk. The verification service starts **after
    `multi-user.target`** and checks PID 1, distro identity, the desktop binary,
    the configured hostname and user, and persistence of a file from the first
-   boot. It writes an on-disk result, prints a success message, and powers off.
+   boot. The Kubuntu probe additionally requires a connected Ethernet device
+   owned by NetworkManager. The probe writes an on-disk result, prints a success
+   message, and powers off.
    Native Bazzite may first update its own kernel arguments and intentionally
    reboot. Allow at most three target boots, following the current selected BLS
    entry and its resolved OSTree deployment each time. A retry requires changed
@@ -87,7 +96,7 @@ package inventory, configuration image, complete serial logs, JSON evidence and
 JUnit results. Failure logs are uploaded even when a VM test fails. Installed
 disks are uploaded only when the manual `upload_targets` option is enabled;
 they can be many gigabytes. Optional disk exports have the CI-only service
-removed and the configured user remains locked unless a password/key is supplied.
+removed. CI uses a one-time random password whose plaintext is not retained.
 
 The final `All selected installation tests passed` job requires validation,
 image construction and every selected VM job to succeed. A successful build

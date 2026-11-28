@@ -1,0 +1,4 @@
+Explanation: The external kernel owns boot; omit optional kernel and hardware payloads.
+Package: linux-image* linux-modules* linux-headers* linux-generic* linux-virtual* linux-firmware* firmware-* amd64-microcode intel-microcode initramfs-tools* cryptsetup-initramfs dracut* grub-pc* grub-efi* grub-coreboot* grub-xen* grub-ieee1275* grub2-common
+Pin: release *
+Pin-Priority: -1

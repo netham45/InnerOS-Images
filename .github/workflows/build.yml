@@ -10,7 +10,7 @@ on:
         description: Installation profile to test
         type: choice
         default: all
-        options: [all, debian, ubuntu, kubuntu, fedora, bazzite]
+        options: [all, kubuntu, ubuntu, debian, fedora, bazzite, core-like]
       upload_targets:
         description: Also upload the installed test disks (large)
         type: boolean
@@ -43,7 +43,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os
-          profiles = ['debian', 'ubuntu', 'kubuntu', 'fedora', 'bazzite']
+          profiles = ['kubuntu', 'ubuntu', 'debian', 'fedora', 'bazzite', 'core-like']
           selected = os.environ['SELECTED_PROFILE']
           if selected != 'all':
               if selected not in profiles:
@@ -136,7 +136,7 @@ jobs:
       - name: Install QEMU and filesystem inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs util-linux policycoreutils
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs util-linux policycoreutils openssl
       - name: Provision in a VM, inspect the disk, then boot the installed system
         env:
           PROFILE: ${{ matrix.profile }}
@@ -165,6 +165,7 @@ jobs:
             test-results/${{ matrix.profile }}/*.json
             test-results/${{ matrix.profile }}/*.xml
             test-results/${{ matrix.profile }}/config.img
+            test-results/${{ matrix.profile }}/result.raw
           if-no-files-found: warn
           retention-days: 14
       - name: Upload installed disk when requested

@@ -7,13 +7,16 @@ The host then verifies the result and performs a separate installed-OS boot.
 """
 
 import argparse
+from configparser import ConfigParser
 import contextlib
 import fcntl
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -28,6 +31,8 @@ from native_boot import select_native_boot
 REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY / "provisioner/runtime"))
 from config import config_digest, validate_config  # noqa: E402
+from profile_checks import ubuntu_snap_seed, venus_files  # noqa: E402
+from raw_devices import CONFIG_MAGIC, DEVICE_BYTES, encode_frame, read_raw_result  # noqa: E402
 
 EXPECTED_IDS = {
     "debian": {"debian"},
@@ -191,7 +196,8 @@ def qemu_command(kernel, initrd, commandline, disks, accelerator, memory, cpus):
                          "node-name": file_node, "read-only": readonly}),
                         "-blockdev", json.dumps({"driver": "raw", "file": file_node,
                          "node-name": disk_node, "read-only": readonly}),
-                        "-device", f"virtio-blk-pci,drive={disk_node},serial={serial}"])
+                        "-device", f"virtio-blk-pci,drive={disk_node}" +
+                        (f",serial={serial}" if serial else "")])
     return command
 
 
@@ -304,8 +310,16 @@ test "$ID" = OS_ID
 test "$(cat /proc/sys/kernel/hostname)" = HOSTNAME
 id inneros >/dev/null
 test "$(cat /etc/inneros-ci/persistence-probe)" = inneros-persistence-PROFILE
+network_json=
+if test PROFILE = kubuntu; then
+    systemctl is-active --quiet NetworkManager.service
+    nm-online --quiet --timeout=45
+    LC_ALL=C nmcli -t -f DEVICE,TYPE,STATE device status |
+        awk -F: '$2 == "ethernet" && $3 == "connected" { found=1 } END { exit !found }'
+    network_json=',"ethernet":"NetworkManager"'
+fi
 systemctl --failed --no-pager > "$failed_units" 2>&1
-printf '{"status":"passed","profile":"%s","pid1":"systemd"}\\n' PROFILE > "$result"
+printf '{"status":"passed","profile":"%s","pid1":"systemd"%s}\\n' PROFILE "$network_json" > "$result"
 sync
 echo 'INNEROS_CI_BOOT_SUCCESS PROFILE'
 trap - EXIT
@@ -403,6 +417,8 @@ def read_boot_result(deployment, profile):
     if (not isinstance(value, dict) or value.get("status") != "passed"
             or value.get("profile") != profile or value.get("pid1") != "systemd"):
         raise RuntimeError(f"Persisted boot-test result is not a success in {deployment.name}")
+    if profile == "kubuntu" and value.get("ethernet") != "NetworkManager":
+        raise RuntimeError("Kubuntu boot test did not report a NetworkManager-managed Ethernet link")
     return value
 
 
@@ -461,6 +477,32 @@ def validate_installation_manifest(manifest, profile, config):
         raise RuntimeError("Installation manifest does not match the exact normalized configuration")
 
 
+def package_inventory(deployment, distribution):
+    if distribution in {"debian", "ubuntu"}:
+        command = ["dpkg-query", "-W", "-f=${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\n"]
+    else:
+        command = ["rpm", "-qa", "--qf", "%{NAME}\\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\\t%{ARCH}\\n"]
+    result = run(["chroot", deployment, *command], capture_output=True, text=True)
+    packages = []
+    for line in sorted(result.stdout.splitlines()):
+        columns = line.split("\t")
+        if distribution in {"debian", "ubuntu"} and columns.pop(0) != "installed":
+            continue
+        name, version, architecture = columns
+        packages.append({"name": name, "version": version, "architecture": architecture})
+    return packages
+
+
+def excluded_package_patterns(distribution):
+    if distribution in {"debian", "ubuntu"}:
+        path = REPOSITORY / "profiles/apt-sandbox/etc/apt/preferences.d/inneros-external-kernel"
+        return next(line.split()[1:] for line in path.read_text().splitlines() if line.startswith("Package:"))
+    path = REPOSITORY / "profiles/fedora/mkosi.sandbox/etc/dnf/dnf.conf"
+    settings = ConfigParser()
+    settings.read(path)
+    return settings["main"]["excludepkgs"].split(",")
+
+
 def inspect_installation(target_mount, profile, config, artifacts, output,
                          *, inject=True, expected_manifest=None, attempt=None):
     profile_data = json.loads((REPOSITORY / "profiles/profiles.json").read_text())["profiles"][profile]
@@ -516,23 +558,33 @@ def inspect_installation(target_mount, profile, config, artifacts, output,
         path = rooted(deployment, executable)
         if not path.is_file() or not (path.stat().st_mode & 0o111):
             raise RuntimeError(f"Expected distro executable missing: {executable}")
-    package_evidence = {}
-    for package in profile_data["expected_packages"]:
-        if profile in ("debian", "ubuntu", "kubuntu"):
-            query = run(["chroot", deployment, "dpkg-query", "-W", "-f=${db:Status-Status}", package],
-                        capture_output=True, text=True)
-            if query.stdout != "installed":
-                raise RuntimeError(f"Required package is not installed: {package}")
-        else:
-            query = run(["chroot", deployment, "rpm", "-q", package], capture_output=True, text=True)
-        package_evidence[package] = query.stdout.strip()
+    distribution = profile_data["distribution"]
+    packages = package_inventory(deployment, distribution)
+    names = {package["name"] for package in packages}
+    patterns = excluded_package_patterns(distribution)
+    boot_packages = sorted(name for name in names if any(fnmatchcase(name, pattern) for pattern in patterns))
+    package_evidence = {"packages": packages, "external_kernel_exclusions_found": boot_packages}
     suffix = "" if attempt is None else f"-boot-{attempt}"
-    (output / ("packages" + suffix + ".json")).write_text(json.dumps(package_evidence, indent=2) + "\n")
+    try:
+        if method == "direct" and boot_packages:
+            raise RuntimeError(f"Direct root unexpectedly contains excluded packages: {', '.join(boot_packages)}")
+        missing = set(profile_data["expected_packages"]) - names
+        if missing:
+            raise RuntimeError(f"Required packages not installed: {', '.join(sorted(missing))}")
+        package_evidence["venus"] = venus_files(deployment, distribution)
+        if distribution == "ubuntu" and inject:
+            package_evidence["snap_seed"] = ubuntu_snap_seed(deployment)
+    finally:
+        (output / ("packages" + suffix + ".json")).write_text(json.dumps(package_evidence, indent=2) + "\n")
     if rooted(deployment, "/etc/hostname").read_text().strip() != config["hostname"]:
         raise RuntimeError("Configured hostname was not installed")
+    username = config["user"]["name"]
     passwd = rooted(deployment, "/etc/passwd").read_text().splitlines()
-    if not any(line.startswith("inneros:") for line in passwd):
+    if not any(line.startswith(username + ":") for line in passwd):
         raise RuntimeError("Configured user was not created")
+    shadow = rooted(deployment, "/etc/shadow").read_text().splitlines()
+    if not any(line.split(":", 2)[:2] == [username, config["user"]["password_hash"]] for line in shadow):
+        raise RuntimeError("Configured user password hash was not installed")
     (output / ("os-release" + suffix + ".json")).write_text(json.dumps(os_release, indent=2) + "\n")
     if inject:
         install_boot_probe(deployment, profile, os_release["ID"], config["hostname"])
@@ -541,7 +593,7 @@ def inspect_installation(target_mount, profile, config, artifacts, output,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=sorted(EXPECTED_IDS), required=True)
+    parser.add_argument("--profile", choices=sorted([*EXPECTED_IDS, "core-like"]), required=True)
     parser.add_argument("--artifacts", type=Path, default=Path("dist"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--memory", type=int, default=4096)
@@ -553,8 +605,12 @@ def main():
     args.artifacts = args.artifacts.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     evidence = Evidence(args.output, args.profile, args.memory)
+    core_like = args.profile == "core-like"
+    profile = "kubuntu" if core_like else args.profile
+    evidence.report["distro_profile"] = profile
+    result_image = args.output / "result.raw" if core_like else None
     try:
-        with evidence.stage("prepare three drives"):
+        with evidence.stage("prepare installer drives"):
             if os.geteuid() != 0:
                 raise RuntimeError("This test requires root for loop mounts on its disposable CI runner")
             if args.memory < 2048 or args.cpus < 1 or args.timeout < 1:
@@ -563,23 +619,33 @@ def main():
                 if not (args.artifacts / name).is_file():
                     raise RuntimeError("Missing build artifact: " + name)
             run(["sha256sum", "--check", "SHA256SUMS"], cwd=args.artifacts)
-            minimum_free = (50 if args.profile == "bazzite" else 25) * 1024**3
+            minimum_free = (50 if profile == "bazzite" else 25) * 1024**3
             if shutil.disk_usage(args.output).free < minimum_free:
                 raise RuntimeError(f"Need at least {minimum_free // 1024**3} GiB of real free disk space")
             accelerator = select_accelerator()
             evidence.report["accelerator"] = accelerator
+            # No reusable test credential is stored or uploaded with CI evidence.
+            password_hash = run(["openssl", "passwd", "-6", "-stdin"], capture_output=True, text=True,
+                                input=secrets.token_urlsafe(32) + "\n").stdout.strip()
             config = {
                 "schema_version": 1,
-                "profile": args.profile,
-                "target": {"device": "/dev/disk/by-id/virtio-INNEROS_TARGET", "allow_format": True},
-                "hostname": "inneros-ci-" + args.profile,
-                "user": {"name": "inneros", "ssh_authorized_keys": []},
+                "profile": profile,
+                "target": {"device": "/dev/vdc" if core_like else "/dev/disk/by-id/virtio-INNEROS_TARGET",
+                           "allow_format": True},
+                "hostname": "inneros-ci-" + profile,
+                "user": {"name": "inneros", "password_hash": password_hash, "ssh_authorized_keys": []},
                 "packages": [],
                 "on_success": "poweroff",
             }
             config_json, config_image = args.output / "provision.json", args.output / "config.img"
             config_json.write_text(json.dumps(config, indent=2) + "\n")
-            run([sys.executable, REPOSITORY / "scripts/make-config.py", config_json, config_image])
+            if result_image is not None:
+                frame = encode_frame(CONFIG_MAGIC, validate_config(config))
+                config_image.write_bytes(frame + bytes(-len(frame) % 512))
+                with result_image.open("xb") as image:
+                    image.truncate(DEVICE_BYTES)
+            else:
+                run([sys.executable, REPOSITORY / "scripts/make-config.py", config_json, config_image])
             config_image.chmod(0o444)
             target = args.output / "target.raw"
             # Exclusive creation prevents a rerun from erasing an existing disk.
@@ -590,15 +656,19 @@ def main():
         with evidence.stage("boot SquashFS and provision target in VM"):
             disks = [(args.artifacts / "provisioner.squashfs", "INNEROS_PROVISIONER", True),
                      (config_image, "INNEROS_CONFIG", True), (target, "INNEROS_TARGET", False)]
+            cmdline = ("root=/dev/vda rootfstype=squashfs ro console=ttyS0,115200n8 "
+                       "inneros.test=1 systemd.log_target=console panic=30 "
+                       "rd.shell=0 rd.emergency=poweroff rd.retry=60 rd.timeout=90")
+            if result_image is not None:
+                disks = [(path, None, readonly) for path, _, readonly in disks]
+                disks.append((result_image, None, False))
+                cmdline += " inneros.config_raw=/dev/vdb inneros.result_raw=/dev/vdd"
             command = qemu_command(args.artifacts / "vmlinuz", args.artifacts / "initrd.img",
-                                   "root=/dev/vda rootfstype=squashfs ro console=ttyS0,115200n8 "
-                                   "inneros.test=1 systemd.log_target=console panic=30 "
-                                   "rd.shell=0 rd.emergency=poweroff rd.retry=60 rd.timeout=90",
-                                   disks, accelerator, args.memory, args.cpus)
+                                   cmdline, disks, accelerator, args.memory, args.cpus)
             boot(command, args.output / "provision-serial.log", args.timeout)
             serial = (args.output / "provision-serial.log").read_text(errors="replace")
             evidence.report["provision_console_success_seen"] = (
-                f"INNEROS_PROVISION_SUCCESS {args.profile}" in serial)
+                f"INNEROS_PROVISION_SUCCESS {profile}" in serial)
             if not evidence.report["provision_console_success_seen"]:
                 print("No intact provisioning success marker in serial output; "
                       "checking the durable completion manifest.", flush=True)
@@ -607,9 +677,15 @@ def main():
         with evidence.stage("verify installed filesystem and inject isolated boot test"):
             with mounted(target, args.output / "mount") as target_mount:
                 metadata, kernel, initrd, options = inspect_installation(
-                    target_mount, args.profile, config, args.artifacts, args.output)
+                    target_mount, profile, config, args.artifacts, args.output)
                 expected_probe = probe_files(deployment_root(target_mount, metadata))
                 manifest = json.loads((args.output / "installation.json").read_text())
+                if result_image is not None:
+                    with result_image.open("rb") as image:
+                        result = read_raw_result(image)
+                    (args.output / "provision-result.json").write_text(json.dumps(result, indent=2) + "\n")
+                    if result != manifest:
+                        raise RuntimeError("Raw provision result does not match the on-disk manifest")
             run(["e2fsck", "-f", "-n", target])
         # A native first boot may update its own kargs and deliberately reboot.
         # Bound the whole sequence, not each individual restart, to 15 minutes.
@@ -632,7 +708,7 @@ def main():
                 if remaining <= 0:
                     raise RuntimeError("Installed-system boot attempts exceeded the shared 900s deadline")
                 command = qemu_command(kernel, initrd, options,
-                                       [(target, "INNEROS_TARGET", False)],
+                                       [(target, None if core_like else "INNEROS_TARGET", False)],
                                        accelerator, args.memory, args.cpus)
                 serial_path = args.output / ("installed-serial.log" if attempt == 1
                                              else f"installed-serial-{attempt}.log")
@@ -649,7 +725,7 @@ def main():
                             f"Could not mount the failed boot's target for diagnostics: {diagnostic_error}\n")
                     raise
                 serial = serial_path.read_text(errors="replace")
-                success_seen = f"INNEROS_CI_BOOT_SUCCESS {args.profile}" in serial
+                success_seen = f"INNEROS_CI_BOOT_SUCCESS {profile}" in serial
                 attempt_report["console_success_seen"] = success_seen
                 evidence.report["boot_console_success_seen"] = success_seen
                 if not success_seen:
@@ -658,16 +734,16 @@ def main():
                 with mounted(target, args.output / "mount") as target_mount:
                     collect_boot_diagnostics(target_mount, booted_metadata, args.output, attempt)
                     current, kernel, initrd, options = inspect_installation(
-                        target_mount, args.profile, config, args.artifacts, args.output,
+                        target_mount, profile, config, args.artifacts, args.output,
                         inject=False, expected_manifest=manifest, attempt=attempt)
                     # Any explicit failed result remains fatal, including one
                     # retained in a previous deployment's mutable /etc copy.
                     for deployment in deployment_copies(target_mount, current):
-                        read_boot_result(deployment, args.profile)
+                        read_boot_result(deployment, profile)
                     deployment = deployment_root(target_mount, current)
                     if probe_files(deployment) != expected_probe:
                         raise RuntimeError("The selected native deployment did not preserve the original CI probe")
-                    result = read_boot_result(deployment, args.profile)
+                    result = read_boot_result(deployment, profile)
                     if result is not None:
                         if boot_identity(current) != boot_identity(booted_metadata):
                             raise RuntimeError("A result was copied into a selected deployment that has not been booted")
@@ -685,7 +761,7 @@ def main():
                           "continuing with its current BLS kernel, initramfs and arguments.", flush=True)
         with evidence.stage("verify persistence and remove test-only files"):
             with mounted(target, args.output / "mount") as target_mount:
-                if read_boot_result(deployment_root(target_mount, metadata), args.profile) is None:
+                if read_boot_result(deployment_root(target_mount, metadata), profile) is None:
                     raise RuntimeError("Fresh boot-test result disappeared before final cleanup")
                 remove_boot_probes(target_mount, metadata, expected_probe)
             run(["e2fsck", "-f", "-n", target])
@@ -695,7 +771,7 @@ def main():
                      target, args.output / "installed.qcow2"])
         evidence.report["status"] = "passed"
         evidence.write()
-        print(f"PASS: {args.profile} installed from the three-drive provisioner and booted.")
+        print(f"PASS: {args.profile} installed and booted.")
         return 0
     except BaseException as exc:
         evidence.report["status"] = "failed"
