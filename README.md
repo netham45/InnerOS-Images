@@ -74,7 +74,10 @@ workflow** requests. It has four stages:
    freshly created target. Package installation happens inside that VM. The
    job verifies the resulting filesystem and package database, then starts a
    second VM with only the installed target attached and checks that systemd
-   reaches the test target and persists a success result.
+   reaches the test target and persists a success result. Native Bazzite can
+   intentionally reboot after its first hardware setup; its test follows the
+   current BLS entry and deployment for at most three target boots, within one
+   shared fifteen-minute deadline. The other four profiles use one target boot.
 4. **All selected installation tests passed:** a required aggregate result;
    it fails if validation, the build, or any selected VM test fails.
 
@@ -84,7 +87,8 @@ jobs. These jobs require internet access to the upstream repositories. The
 workflow removes unused SDKs only on its disposable GitHub-hosted runners to
 make room for desktop installations.
 
-VM evidence includes `failed-units.log` from `systemctl --failed --no-pager`.
+VM evidence includes `failed-units.log` from `systemctl --failed --no-pager`,
+per-attempt serial logs, and persistent journals when the guest created them.
 The boot check requires the systemd multi-user target and the documented
 configuration checks; it does not assert that every optional distro service is
 healthy. Service failures remain visible in this diagnostic and the serial log.
@@ -93,6 +97,12 @@ selected profile and normalized configuration digest, followed by a fresh
 persisted result from the installed-system boot test. Console success messages
 are diagnostic because kernel output can interleave with them; fatal console
 messages and timeouts still fail the test.
+Native retries require changed boot content and never revisit a previous
+selection. Each selected deployment passes the same package and configuration
+checks, and a failed probe result remains fatal. The test accepts success only
+from the currently selected deployment after booting it; copied success files
+cannot satisfy that requirement. Temporary test files are removed from every
+deployment copy before an optional disk export.
 
 The manual workflow lets you select one profile or all five, and optionally
 upload installed disks. Default runs test **all five**. A single-profile run is

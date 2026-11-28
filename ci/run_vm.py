@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shlex
 import shutil
 import subprocess
@@ -20,6 +21,8 @@ import sys
 import time
 import traceback
 import xml.etree.ElementTree as ET
+
+from native_boot import select_native_boot
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -40,6 +43,13 @@ DESKTOP_EXECUTABLES = {
     "fedora": "/usr/bin/gnome-shell",
     "bazzite": "/usr/bin/plasmashell",
 }
+PROBE_FILES = (
+    "/etc/inneros-ci/persistence-probe",
+    "/etc/inneros-ci/verify-boot",
+    "/etc/systemd/system/inneros-ci.service",
+    "/etc/systemd/system/inneros-ci.target",
+    "/etc/systemd/journald.conf.d/90-inneros-ci.conf",
+)
 
 
 def run(command, **kwargs):
@@ -271,6 +281,11 @@ def install_boot_probe(deployment, profile, os_id, hostname):
 set -eu
 result=/etc/inneros-ci/boot-result.json
 failed_units=/etc/inneros-ci/failed-units.txt
+if test -e "$result" || test -L "$result"; then
+    echo 'INNEROS_CI_BOOT_FAILURE PROFILE: existing result must not be overwritten'
+    systemctl --no-block poweroff || true
+    exit 1
+fi
 fail() {
     systemctl --failed --no-pager > "$failed_units" 2>&1 || true
     printf '{"status":"failed","profile":"%s"}\\n' PROFILE > "$result"
@@ -321,12 +336,118 @@ Requires=multi-user.target inneros-ci.service
 After=multi-user.target inneros-ci.service
 AllowIsolate=yes
 """)
+    journal = etc / "systemd/journald.conf.d/90-inneros-ci.conf"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    with journal.open("x") as stream:
+        stream.write("[Journal]\nStorage=persistent\nSystemMaxUse=64M\nRuntimeMaxUse=16M\n")
     if profile in ("fedora", "bazzite"):
         contexts = rooted(deployment, "/etc/selinux/targeted/contexts/files/file_contexts")
         if contexts.is_file():
             # Use the installed distribution's own policy. The test script is
             # read by bash, rather than executed as an incorrectly-labelled file.
-            run(["setfiles", "-F", "-m", "-r", deployment, contexts, directory, service, target])
+            run(["setfiles", "-F", "-m", "-r", deployment, contexts,
+                 directory, service, target, journal.parent])
+
+
+def boot_identity(metadata):
+    """BLS filenames can rotate without changing what would actually boot."""
+    return (metadata.get("root"), metadata.get("kernel"), metadata.get("initrd"),
+            tuple(shlex.split(metadata.get("options", ""))))
+
+
+def require_boot_retry(previous, current, seen, attempt, limit):
+    if previous["method"] != "ostree":
+        raise RuntimeError("Installed system did not persist a fresh regular boot-test result")
+    identity = boot_identity(current)
+    if identity == boot_identity(previous):
+        raise RuntimeError("Native boot stopped without a result or a changed BLS deployment/options")
+    if identity in seen:
+        raise RuntimeError("Native first-boot configuration cycled to an already attempted selection")
+    if attempt >= limit:
+        raise RuntimeError(f"Native first-boot configuration exceeded {limit} boot attempts")
+
+
+def deployment_root(target_mount, metadata):
+    return (rooted(target_mount, metadata["root"])
+            if metadata["method"] == "ostree" else target_mount)
+
+
+def deployment_copies(target_mount, metadata):
+    if metadata["method"] != "ostree":
+        return [target_mount]
+    parent = deployment_root(target_mount, metadata).parent
+    return [path for path in sorted(parent.iterdir())
+            if re.fullmatch(r"[0-9a-f]{64}\.[0-9]+", path.name)
+            and path.is_dir() and not path.is_symlink()]
+
+
+def probe_files(deployment):
+    """Capture original probe bytes; native /etc copies must retain them."""
+    result = {}
+    for name in PROBE_FILES:
+        guest = PurePosixPath(name)
+        path = rooted(deployment, str(guest.parent)) / guest.name
+        if not path.is_file() or path.is_symlink():
+            raise RuntimeError(f"Missing or unsafe copied CI probe file: {name}")
+        result[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def read_boot_result(deployment, profile):
+    result = rooted(deployment, "/etc/inneros-ci") / "boot-result.json"
+    if not result.exists() and not result.is_symlink():
+        return None
+    if not result.is_file() or result.is_symlink():
+        raise RuntimeError("Installed system did not persist a regular boot-test result")
+    value = json.loads(result.read_text())
+    if (not isinstance(value, dict) or value.get("status") != "passed"
+            or value.get("profile") != profile or value.get("pid1") != "systemd"):
+        raise RuntimeError(f"Persisted boot-test result is not a success in {deployment.name}")
+    return value
+
+
+def collect_boot_diagnostics(target_mount, metadata, output, attempt):
+    """Retain evidence even when the VM stopped before the test service ran."""
+    diagnostics = output / f"installed-diagnostics-{attempt}.log"
+    with diagnostics.open("w") as notes:
+        try:
+            for deployment in deployment_copies(target_mount, metadata):
+                probe = rooted(deployment, "/etc/inneros-ci")
+                suffix = deployment.name if metadata["method"] == "ostree" else "direct"
+                for name, extension in (("failed-units.txt", "log"), ("boot-result.json", "json")):
+                    source = probe / name
+                    if source.is_file() and not source.is_symlink():
+                        destination = output / f"installed-{attempt}-{suffix}-{name.rsplit('.', 1)[0]}.{extension}"
+                        shutil.copyfile(source, destination)
+                        notes.write(f"Collected {destination.name}\n")
+            var = rooted(target_mount, metadata["var"]) if metadata["method"] == "ostree" else rooted(target_mount, "/var")
+            journal = var / "log/journal"
+            if journal.is_dir():
+                with (output / f"installed-journal-{attempt}.log").open("w") as stream:
+                    result = subprocess.run(
+                        ["journalctl", "--directory=" + str(journal), "--no-pager",
+                         "--all", "--output=short-iso-precise"],
+                        stdout=stream, stderr=subprocess.STDOUT, timeout=30, check=False)
+                notes.write(f"Offline journalctl exit status: {result.returncode}\n")
+            else:
+                notes.write("No persistent journal directory was created before this boot stopped.\n")
+        except Exception as exc:
+            # A diagnostic reader failure must not replace the actual VM error.
+            notes.write(f"Diagnostic collection error: {exc}\n")
+            print(f"Boot diagnostic collection: {exc}", flush=True)
+
+
+def remove_boot_probes(target_mount, metadata, expected_probe):
+    for deployment in deployment_copies(target_mount, metadata):
+        directory = rooted(deployment, "/etc/inneros-ci")
+        if not directory.exists():
+            continue
+        if probe_files(deployment) != expected_probe:
+            raise RuntimeError("A deployment's copied CI probe changed before cleanup")
+        shutil.rmtree(directory)
+        for name in PROBE_FILES[2:]:
+            guest = PurePosixPath(name)
+            (rooted(deployment, str(guest.parent)) / guest.name).unlink()
 
 
 def validate_installation_manifest(manifest, profile, config):
@@ -340,14 +461,18 @@ def validate_installation_manifest(manifest, profile, config):
         raise RuntimeError("Installation manifest does not match the exact normalized configuration")
 
 
-def inspect_installation(target_mount, profile, config, artifacts, output):
+def inspect_installation(target_mount, profile, config, artifacts, output,
+                         *, inject=True, expected_manifest=None, attempt=None):
     profile_data = json.loads((REPOSITORY / "profiles/profiles.json").read_text())["profiles"][profile]
     marker = target_mount / ".inneros-install.json"
     if not marker.is_file() or marker.is_symlink():
         raise RuntimeError("Installation did not publish its completion manifest")
     manifest = json.loads(marker.read_text())
     validate_installation_manifest(manifest, profile, config)
-    (output / "installation.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if expected_manifest is not None and manifest != expected_manifest:
+        raise RuntimeError("The original installation manifest changed during the boot test")
+    if inject:
+        (output / "installation.json").write_text(json.dumps(manifest, indent=2) + "\n")
     metadata = manifest.get("boot", {})
     method = metadata.get("method")
     if method == "direct":
@@ -357,6 +482,10 @@ def inspect_installation(target_mount, profile, config, artifacts, output):
         kernel, initrd = artifacts / "vmlinuz", artifacts / "initrd.img"
         options = "rootfstype=ext4"
     elif method == "ostree":
+        # Native first-boot setup can create a new deployment and change kargs.
+        # The completion manifest retains the initial installation identity;
+        # current BLS entries select the deployment that must actually be tested.
+        metadata = select_native_boot(target_mount, rooted)
         root = absolute_guest_path(metadata.get("root"), "boot.root")
         deployment = rooted(target_mount, root)
         if not root.startswith("/ostree/deploy/") or not deployment.is_dir():
@@ -397,14 +526,16 @@ def inspect_installation(target_mount, profile, config, artifacts, output):
         else:
             query = run(["chroot", deployment, "rpm", "-q", package], capture_output=True, text=True)
         package_evidence[package] = query.stdout.strip()
-    (output / "packages.json").write_text(json.dumps(package_evidence, indent=2) + "\n")
+    suffix = "" if attempt is None else f"-boot-{attempt}"
+    (output / ("packages" + suffix + ".json")).write_text(json.dumps(package_evidence, indent=2) + "\n")
     if rooted(deployment, "/etc/hostname").read_text().strip() != config["hostname"]:
         raise RuntimeError("Configured hostname was not installed")
     passwd = rooted(deployment, "/etc/passwd").read_text().splitlines()
     if not any(line.startswith("inneros:") for line in passwd):
         raise RuntimeError("Configured user was not created")
-    (output / "os-release.json").write_text(json.dumps(os_release, indent=2) + "\n")
-    install_boot_probe(deployment, profile, os_release["ID"], config["hostname"])
+    (output / ("os-release" + suffix + ".json")).write_text(json.dumps(os_release, indent=2) + "\n")
+    if inject:
+        install_boot_probe(deployment, profile, os_release["ID"], config["hostname"])
     return metadata, kernel, initrd, normalized_boot_options(options)
 
 
@@ -477,37 +608,86 @@ def main():
             with mounted(target, args.output / "mount") as target_mount:
                 metadata, kernel, initrd, options = inspect_installation(
                     target_mount, args.profile, config, args.artifacts, args.output)
+                expected_probe = probe_files(deployment_root(target_mount, metadata))
+                manifest = json.loads((args.output / "installation.json").read_text())
             run(["e2fsck", "-f", "-n", target])
-        with evidence.stage("boot installed distro to systemd multi-user target"):
-            command = qemu_command(kernel, initrd, options,
-                                   [(target, "INNEROS_TARGET", False)],
-                                   accelerator, args.memory, args.cpus)
-            boot(command, args.output / "installed-serial.log", 900)
-            serial = (args.output / "installed-serial.log").read_text(errors="replace")
-            evidence.report["boot_console_success_seen"] = (
-                f"INNEROS_CI_BOOT_SUCCESS {args.profile}" in serial)
-            if not evidence.report["boot_console_success_seen"]:
-                print("No intact boot success marker in serial output; "
-                      "checking the fresh persisted boot-test result.", flush=True)
+        # A native first boot may update its own kargs and deliberately reboot.
+        # Bound the whole sequence, not each individual restart, to 15 minutes.
+        boot_deadline = time.monotonic() + 900
+        boot_limit = 3 if metadata["method"] == "ostree" else 1
+        seen = set()
+        evidence.report["boot_attempts"] = []
+        for attempt in range(1, boot_limit + 1):
+            stage_name = "boot installed distro to systemd multi-user target"
+            if boot_limit > 1:
+                stage_name = f"boot installed distro and inspect native transition (attempt {attempt})"
+            with evidence.stage(stage_name):
+                booted_metadata = metadata
+                seen.add(boot_identity(booted_metadata))
+                attempt_report = {"attempt": attempt, "selection": booted_metadata}
+                evidence.report["boot_attempts"].append(attempt_report)
+                (args.output / f"installed-selection-{attempt}.json").write_text(
+                    json.dumps(booted_metadata, indent=2) + "\n")
+                remaining = boot_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Installed-system boot attempts exceeded the shared 900s deadline")
+                command = qemu_command(kernel, initrd, options,
+                                       [(target, "INNEROS_TARGET", False)],
+                                       accelerator, args.memory, args.cpus)
+                serial_path = args.output / ("installed-serial.log" if attempt == 1
+                                             else f"installed-serial-{attempt}.log")
+                try:
+                    boot(command, serial_path, remaining)
+                except Exception:
+                    # QEMU has stopped before boot() returns or raises. Mount
+                    # only now, retaining diagnostics before propagating failure.
+                    try:
+                        with mounted(target, args.output / "mount") as target_mount:
+                            collect_boot_diagnostics(target_mount, booted_metadata, args.output, attempt)
+                    except Exception as diagnostic_error:
+                        (args.output / f"installed-diagnostics-{attempt}.log").write_text(
+                            f"Could not mount the failed boot's target for diagnostics: {diagnostic_error}\n")
+                    raise
+                serial = serial_path.read_text(errors="replace")
+                success_seen = f"INNEROS_CI_BOOT_SUCCESS {args.profile}" in serial
+                attempt_report["console_success_seen"] = success_seen
+                evidence.report["boot_console_success_seen"] = success_seen
+                if not success_seen:
+                    print("No intact boot success marker in serial output; "
+                          "checking the fresh persisted boot-test result.", flush=True)
+                with mounted(target, args.output / "mount") as target_mount:
+                    collect_boot_diagnostics(target_mount, booted_metadata, args.output, attempt)
+                    current, kernel, initrd, options = inspect_installation(
+                        target_mount, args.profile, config, args.artifacts, args.output,
+                        inject=False, expected_manifest=manifest, attempt=attempt)
+                    # Any explicit failed result remains fatal, including one
+                    # retained in a previous deployment's mutable /etc copy.
+                    for deployment in deployment_copies(target_mount, current):
+                        read_boot_result(deployment, args.profile)
+                    deployment = deployment_root(target_mount, current)
+                    if probe_files(deployment) != expected_probe:
+                        raise RuntimeError("The selected native deployment did not preserve the original CI probe")
+                    result = read_boot_result(deployment, args.profile)
+                    if result is not None:
+                        if boot_identity(current) != boot_identity(booted_metadata):
+                            raise RuntimeError("A result was copied into a selected deployment that has not been booted")
+                        (args.output / "boot-result.json").write_text(json.dumps(result, indent=2) + "\n")
+                        shutil.copyfile(rooted(deployment, "/etc/inneros-ci/failed-units.txt"),
+                                        args.output / "failed-units.log")
+                        attempt_report["outcome"] = "passed"
+                        metadata = current
+                        break
+                    require_boot_retry(booted_metadata, current, seen, attempt, boot_limit)
+                    attempt_report["outcome"] = "native configuration advanced; restart required"
+                    attempt_report["next_selection"] = current
+                    metadata = current
+                    print(f"Native first boot advanced to {current['root']}; "
+                          "continuing with its current BLS kernel, initramfs and arguments.", flush=True)
         with evidence.stage("verify persistence and remove test-only files"):
             with mounted(target, args.output / "mount") as target_mount:
-                deployment = (rooted(target_mount, metadata["root"])
-                              if metadata["method"] == "ostree" else target_mount)
-                # The probe directory was exclusively created before this boot;
-                # no success file from a pre-existing image can satisfy the test.
-                result_path = rooted(deployment, "/etc/inneros-ci") / "boot-result.json"
-                if not result_path.is_file() or result_path.is_symlink():
-                    raise RuntimeError("Installed system did not persist a fresh regular boot-test result")
-                result = json.loads(result_path.read_text())
-                shutil.copyfile(rooted(deployment, "/etc/inneros-ci/failed-units.txt"),
-                                args.output / "failed-units.log")
-                if (result.get("status") != "passed" or result.get("profile") != args.profile
-                        or result.get("pid1") != "systemd"):
-                    raise RuntimeError("Persisted boot-test result is not a success")
-                (args.output / "boot-result.json").write_text(json.dumps(result, indent=2) + "\n")
-                shutil.rmtree(rooted(deployment, "/etc/inneros-ci"))
-                for unit in ("inneros-ci.service", "inneros-ci.target"):
-                    rooted(deployment, "/etc/systemd/system/" + unit).unlink()
+                if read_boot_result(deployment_root(target_mount, metadata), args.profile) is None:
+                    raise RuntimeError("Fresh boot-test result disappeared before final cleanup")
+                remove_boot_probes(target_mount, metadata, expected_probe)
             run(["e2fsck", "-f", "-n", target])
         if args.export_target:
             with evidence.stage("export installed disk"):

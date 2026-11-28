@@ -44,6 +44,14 @@ After native updates, select the current boot-loader specification entry under
 and is not a replacement for OSTree's boot selection. Updating the userspace
 does not update InnerOS's cooperative kernel.
 
+Bazzite can also change that selection during its first boot. Its upstream
+hardware-setup service adds required kernel arguments with `rpm-ostree kargs`
+and requests a restart. An external launcher must reload the current boot entry
+and its deployment/options after that restart, rather than repeatedly launching
+the initial entry saved in the installation marker. The CI harness follows this
+native first-boot transition with a bounded number of attempts and still
+requires a persisted successful boot result.
+
 ## Configuration and storage
 
 Hostname and account configuration are applied to the deployed `/etc`, with the
@@ -78,6 +86,7 @@ installed later by Bazzite's own setup flows may require additional downloads.
 - [Fedora and Kinoite's switch to Plasma Login](https://fedoraproject.org/wiki/Changes/PlasmaLoginManager)
 - [Desktop KDE configuration at the tested image revision](https://github.com/ublue-os/bazzite/blob/b42cdec64f91b8218ff710724099cce6245805e0/build_files/bazzite/desktop_env/configure-kde.sh)
 - [Separate Deck login-manager configuration at that revision](https://github.com/ublue-os/bazzite/blob/b42cdec64f91b8218ff710724099cce6245805e0/build_files/bazzite-deck/01-configure-desktop.sh)
+- [First-boot hardware and kernel-argument setup at that revision](https://github.com/ublue-os/bazzite/blob/b42cdec64f91b8218ff710724099cce6245805e0/system_files/desktop/shared/usr/libexec/bazzite-hardware-setup)
 - [bootc installation to a mounted filesystem](https://bootc.dev/bootc/man/bootc-install-to-filesystem.8.html)
 - [bootc bootloader selection](https://bootc.dev/bootc/bootc-bootloaders.7.html)
 - [OSTree root preparation](https://ostreedev.github.io/ostree/man/ostree-prepare-root.html)

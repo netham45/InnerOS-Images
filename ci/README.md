@@ -26,10 +26,18 @@ uses `continue-on-error`.
    `multi-user.target`** and checks PID 1, distro identity, the desktop binary,
    the configured hostname and user, and persistence of a file from the first
    boot. It writes an on-disk result, prints a success message, and powers off.
+   Native Bazzite may first update its own kernel arguments and intentionally
+   reboot. Allow at most three target boots, following the current selected BLS
+   entry and its resolved OSTree deployment each time. A retry requires changed
+   boot content; an unchanged or previously attempted selection fails.
 7. Require the fresh persisted success result from that installed-system boot.
    The probe directory must not already exist when the test installs its
-   service. Remove the temporary service and test data; check the ext4
-   filesystem after unmounting.
+   service. New native deployments must preserve that probe's original files,
+   and each selected deployment must pass the OS, package and configuration
+   checks. A failed result in any deployment remains fatal; a copied result
+   cannot prove that a newly selected deployment booted. Remove the temporary
+   service, journal configuration and test data from every deployment copy;
+   check the ext4 filesystem after unmounting.
 
 Success messages on the serial console are diagnostic only: kernel messages
 can interleave with them and split a success token. The durable installation
@@ -38,8 +46,10 @@ filesystem, package, configuration and QEMU-exit checks. Fatal console messages
 and timeouts still fail the test; the complete serial log is retained.
 
 Debian, Ubuntu, Kubuntu and Fedora use the same external kernel and generic
-initramfs as the provisioner. Native Bazzite uses the upstream kernel/initramfs
-and OSTree arguments recorded by its installer. The latter validates its native
+initramfs as the provisioner and each has one target-boot attempt. Native Bazzite
+uses the upstream kernel/initramfs and OSTree arguments selected by its current
+BLS entries. The original installation manifest remains unchanged as evidence
+of what the provisioner installed. This validates Bazzite's native
 deployment layout, **not** an unimplemented direct-root InnerOS boot path.
 
 These are full desktop package profiles. The VM smoke test boots to the normal
@@ -49,6 +59,11 @@ The installed-system probe also records `systemctl --failed --no-pager` in
 `failed-units.log`. This is diagnostic evidence: the test does not require every
 optional distribution service to be healthy, and it does not suppress their
 failures.
+The temporary journal configuration enables bounded persistent logs during the
+test. Each boot attempt collects its journal and any available probe result and
+failed-unit snapshot before checking for success, including when QEMU reports
+a fatal boot failure or times out. These diagnostic files also expose failures
+before the verification service could start.
 
 ## Resources and artifacts
 
@@ -56,7 +71,8 @@ Each guest defaults to 4 GiB RAM and two virtual CPUs so the test can run on the
 smaller hosted runners used by private repositories. KVM is used when available;
 otherwise the harness uses TCG. Emulation can take substantially longer and is
 still subject to the test timeout. Installation has a two-hour deadline, the
-installed-system boot has a fifteen-minute deadline, and each matrix job has a
+installed-system boot sequence has one shared fifteen-minute deadline (including
+any bounded native restarts), and each matrix job has a
 150-minute deadline. Jobs run at most five profiles concurrently, on separate
 hosted runners.
 

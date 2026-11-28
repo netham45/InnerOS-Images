@@ -1,6 +1,7 @@
 """Unit tests for host/guest path isolation; executed in GitHub Actions."""
 
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -78,6 +79,82 @@ class InstallationManifestTests(unittest.TestCase):
         changed = self.config | {"hostname": "another-installation"}
         with self.assertRaises(RuntimeError):
             vm.validate_installation_manifest(self.manifest, "kubuntu", changed)
+
+
+class NativeBootRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.initial = {
+            "method": "ostree", "root": "/ostree/deploy/inneros/deploy/initial.0",
+            "kernel": "/boot/kernel", "initrd": "/boot/initrd",
+            "options": "rw ostree=/ostree/boot.1/inneros/checksum/0",
+            "bls_entry": "/boot/loader.1/entries/ostree-1.conf",
+        }
+        self.advanced = self.initial | {
+            "root": "/ostree/deploy/inneros/deploy/initial.1",
+            "options": self.initial["options"] + " bluetooth.disable_ertm=1",
+        }
+
+    def test_bls_filename_rotation_alone_does_not_allow_retry(self):
+        renamed = self.initial | {"bls_entry": "/boot/loader.0/entries/ostree-2.conf"}
+        self.assertEqual(vm.boot_identity(self.initial), vm.boot_identity(renamed))
+        with self.assertRaisesRegex(RuntimeError, "without a result or a changed"):
+            vm.require_boot_retry(self.initial, renamed, {vm.boot_identity(self.initial)}, 1, 3)
+
+    def test_advanced_native_selection_obeys_attempt_limit(self):
+        seen = {vm.boot_identity(self.initial)}
+        vm.require_boot_retry(self.initial, self.advanced, seen, 1, 3)
+        with self.assertRaisesRegex(RuntimeError, "exceeded 3 boot attempts"):
+            vm.require_boot_retry(self.initial, self.advanced, seen, 3, 3)
+
+    def test_cycle_and_missing_direct_result_are_fatal(self):
+        seen = {vm.boot_identity(self.initial), vm.boot_identity(self.advanced)}
+        with self.assertRaisesRegex(RuntimeError, "cycled"):
+            vm.require_boot_retry(self.advanced, self.initial, seen, 2, 3)
+        with self.assertRaisesRegex(RuntimeError, "fresh regular boot-test result"):
+            vm.require_boot_retry({"method": "direct"}, {"method": "direct"}, set(), 1, 1)
+
+
+class PersistentBootEvidenceTests(unittest.TestCase):
+    def test_missing_result_does_not_count_as_passed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deployment = Path(directory)
+            probe = deployment / "etc/inneros-ci"
+            probe.mkdir(parents=True)
+            self.assertIsNone(vm.read_boot_result(deployment, "bazzite"))
+            expected = {"status": "passed", "profile": "bazzite", "pid1": "systemd"}
+            (probe / "boot-result.json").write_text(json.dumps(expected))
+            self.assertEqual(vm.read_boot_result(deployment, "bazzite"), expected)
+
+    def test_failed_or_wrong_profile_result_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deployment = Path(directory)
+            probe = deployment / "etc/inneros-ci"
+            probe.mkdir(parents=True)
+            path = probe / "boot-result.json"
+            for value in ({"status": "failed", "profile": "bazzite"},
+                          {"status": "passed", "profile": "fedora", "pid1": "systemd"}):
+                original = json.dumps(value)
+                path.write_text(original)
+                with self.assertRaises(RuntimeError):
+                    vm.read_boot_result(deployment, "bazzite")
+                self.assertEqual(path.read_text(), original)
+
+    def test_cleanup_removes_probe_from_all_native_deployment_copies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            roots = [target / "ostree/deploy/inneros/deploy" / ("a" * 64 + f".{serial}")
+                     for serial in (0, 1)]
+            for deployment in roots:
+                for name in vm.PROBE_FILES:
+                    path = deployment / name.lstrip("/")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("test-owned probe content\n")
+            expected = vm.probe_files(roots[0])
+            metadata = {"method": "ostree", "root": "/" + roots[1].relative_to(target).as_posix()}
+            vm.remove_boot_probes(target, metadata, expected)
+            for deployment in roots:
+                for name in vm.PROBE_FILES:
+                    self.assertFalse((deployment / name.lstrip("/")).exists())
 
 
 if __name__ == "__main__":
