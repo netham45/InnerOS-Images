@@ -52,6 +52,24 @@ the initial entry saved in the installation marker. The CI harness follows this
 native first-boot transition with a bounded number of attempts and still
 requires a persisted successful boot result.
 
+## Observed bootloader-service limitation
+
+The [verified five-profile workflow run](https://github.com/netham45/InnerOS-Images/actions/runs/46090744809)
+installed Bazzite `45.20261125`, followed its native first-boot restart, reached
+the systemd multi-user target, and passed the persisted-result and filesystem
+checks. Its archived journal also records two failed upstream services in this
+installation without a bootloader:
+
+- `bootloader-update.service`: `bootupctl` expects `/boot/grub2`, which is absent.
+- `greenboot-healthcheck.service`: its enabled required checks pass, but writing
+  `boot_success` with `grub2-editenv` fails because `/boot/grub2` is absent.
+
+The provisioner preserves these upstream services. The VM pass verifies the
+installed userspace and native deployment transitions; it does not certify
+bootloader updates or GRUB-dependent health bookkeeping and rollback. An
+external launcher must manage its own boot selection. The evidence artifact
+contains the exact failed-unit snapshot and per-attempt journals.
+
 ## Configuration and storage
 
 Hostname and account configuration are applied to the deployed `/etc`, with the
