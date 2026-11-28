@@ -23,6 +23,9 @@ import xml.etree.ElementTree as ET
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPOSITORY / "provisioner/runtime"))
+from config import config_digest, validate_config  # noqa: E402
+
 EXPECTED_IDS = {
     "debian": {"debian"},
     "ubuntu": {"ubuntu"},
@@ -326,15 +329,24 @@ AllowIsolate=yes
             run(["setfiles", "-F", "-m", "-r", deployment, contexts, directory, service, target])
 
 
+def validate_installation_manifest(manifest, profile, config):
+    if (not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int
+            or manifest.get("schema_version") != 1 or manifest.get("state") != "complete"
+            or manifest.get("profile") != profile):
+        raise RuntimeError("Unexpected or incomplete installation manifest")
+    normalized = validate_config(config)
+    if (normalized["profile"] != profile
+            or manifest.get("config_sha256") != config_digest(normalized)):
+        raise RuntimeError("Installation manifest does not match the exact normalized configuration")
+
+
 def inspect_installation(target_mount, profile, config, artifacts, output):
     profile_data = json.loads((REPOSITORY / "profiles/profiles.json").read_text())["profiles"][profile]
     marker = target_mount / ".inneros-install.json"
     if not marker.is_file() or marker.is_symlink():
         raise RuntimeError("Installation did not publish its completion manifest")
     manifest = json.loads(marker.read_text())
-    if (manifest.get("schema_version") != 1 or manifest.get("state") != "complete"
-            or manifest.get("profile") != profile):
-        raise RuntimeError("Unexpected or incomplete installation manifest")
+    validate_installation_manifest(manifest, profile, config)
     (output / "installation.json").write_text(json.dumps(manifest, indent=2) + "\n")
     metadata = manifest.get("boot", {})
     method = metadata.get("method")
@@ -454,8 +466,11 @@ def main():
                                    disks, accelerator, args.memory, args.cpus)
             boot(command, args.output / "provision-serial.log", args.timeout)
             serial = (args.output / "provision-serial.log").read_text(errors="replace")
-            if f"INNEROS_PROVISION_SUCCESS {args.profile}" not in serial:
-                raise RuntimeError("Guest did not report a successful provisioning operation")
+            evidence.report["provision_console_success_seen"] = (
+                f"INNEROS_PROVISION_SUCCESS {args.profile}" in serial)
+            if not evidence.report["provision_console_success_seen"]:
+                print("No intact provisioning success marker in serial output; "
+                      "checking the durable completion manifest.", flush=True)
             if hashlib.sha256(config_image.read_bytes()).hexdigest() != initial_config_hash:
                 raise RuntimeError("Read-only configuration image was changed")
         with evidence.stage("verify installed filesystem and inject isolated boot test"):
@@ -469,13 +484,20 @@ def main():
                                    accelerator, args.memory, args.cpus)
             boot(command, args.output / "installed-serial.log", 900)
             serial = (args.output / "installed-serial.log").read_text(errors="replace")
-            if f"INNEROS_CI_BOOT_SUCCESS {args.profile}" not in serial:
-                raise RuntimeError("Installed system did not reach the verified systemd boot target")
+            evidence.report["boot_console_success_seen"] = (
+                f"INNEROS_CI_BOOT_SUCCESS {args.profile}" in serial)
+            if not evidence.report["boot_console_success_seen"]:
+                print("No intact boot success marker in serial output; "
+                      "checking the fresh persisted boot-test result.", flush=True)
         with evidence.stage("verify persistence and remove test-only files"):
             with mounted(target, args.output / "mount") as target_mount:
                 deployment = (rooted(target_mount, metadata["root"])
                               if metadata["method"] == "ostree" else target_mount)
-                result_path = rooted(deployment, "/etc/inneros-ci/boot-result.json")
+                # The probe directory was exclusively created before this boot;
+                # no success file from a pre-existing image can satisfy the test.
+                result_path = rooted(deployment, "/etc/inneros-ci") / "boot-result.json"
+                if not result_path.is_file() or result_path.is_symlink():
+                    raise RuntimeError("Installed system did not persist a fresh regular boot-test result")
                 result = json.loads(result_path.read_text())
                 shutil.copyfile(rooted(deployment, "/etc/inneros-ci/failed-units.txt"),
                                 args.output / "failed-units.log")

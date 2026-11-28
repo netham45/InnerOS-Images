@@ -51,5 +51,34 @@ class RootedPathTests(unittest.TestCase):
                 vm.absolute_guest_path(path, "boot.kernel")
 
 
+class InstallationManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {
+            "schema_version": 1, "profile": "kubuntu",
+            "target": {"device": "/dev/disk/by-id/virtio-INNEROS_TARGET", "allow_format": True},
+            "hostname": "inneros-ci-kubuntu", "user": {"name": "inneros"},
+        }
+        self.manifest = {
+            "schema_version": 1, "state": "complete", "profile": "kubuntu",
+            "config_sha256": vm.config_digest(vm.validate_config(self.config)),
+        }
+
+    def test_complete_manifest_matches_normalized_configuration(self):
+        # Defaults added by make-config.py and the guest do not change identity.
+        vm.validate_installation_manifest(self.manifest, "kubuntu", self.config)
+        vm.validate_installation_manifest(self.manifest, "kubuntu", vm.validate_config(self.config))
+
+    def test_incomplete_wrong_profile_and_wrong_config_are_rejected(self):
+        for field, value in (("state", "installing"), ("profile", "ubuntu"),
+                             ("config_sha256", "0" * 64), ("schema_version", True)):
+            with self.subTest(field=field):
+                manifest = self.manifest | {field: value}
+                with self.assertRaises(RuntimeError):
+                    vm.validate_installation_manifest(manifest, "kubuntu", self.config)
+        changed = self.config | {"hostname": "another-installation"}
+        with self.assertRaises(RuntimeError):
+            vm.validate_installation_manifest(self.manifest, "kubuntu", changed)
+
+
 if __name__ == "__main__":
     unittest.main()

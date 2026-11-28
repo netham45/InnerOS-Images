@@ -334,7 +334,14 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict, uuid: 
             ) if (root / "usr/lib/systemd/system" / unit).is_file()]
             if networkd_units:
                 run(["systemctl", "--root", root, "disable", *networkd_units])
-        run(["systemctl", "--root", root, "enable", "NetworkManager.service", profile["display_manager"]])
+        run(["systemctl", "--root", root, "enable", "NetworkManager.service"])
+        if boot["method"] == "ostree":
+            # Native Bazzite already selects its login manager. Its desktop
+            # image uses Plasma Login while other variants can use SDDM; keep
+            # the installed alias and verify that it resolves to an enabled unit.
+            run(["systemctl", "--root", root, "is-enabled", profile["display_manager"]])
+        else:
+            run(["systemctl", "--root", root, "enable", profile["display_manager"]])
         run(["systemctl", "--root", root, "set-default", "graphical.target"])
         # setfiles works with an explicit policy even when the installer's kernel
         # has SELinux disabled. restorecon would silently do nothing in that case.

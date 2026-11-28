@@ -16,9 +16,9 @@ uses `continue-on-error`.
 3. Boot the SquashFS as `/dev/vda` with the config as `/dev/vdb` and the target as
    `/dev/vdc`. The guest selects the target by its `INNEROS_TARGET` virtio serial;
    the config never relies on a guessed `/dev/vd*` target name.
-4. Require a successful guest exit, the provisioning success message, and a
-   complete `/.inneros-install.json` on the target. Confirm the config image's
-   bytes are unchanged.
+4. Require a successful guest exit and a complete `/.inneros-install.json` on
+   the target, matching the exact profile and normalized configuration digest.
+   Confirm the config image's bytes are unchanged.
 5. Inspect the actual installed root: `/sbin/init`, `/etc/os-release`, each
    profile's required native packages and executables, hostname and user.
 6. Inject a temporary test service into the installed root's `/etc`. Boot the
@@ -26,8 +26,16 @@ uses `continue-on-error`.
    `multi-user.target`** and checks PID 1, distro identity, the desktop binary,
    the configured hostname and user, and persistence of a file from the first
    boot. It writes an on-disk result, prints a success message, and powers off.
-7. Require both the serial message and the persisted success result. Remove the
-   temporary service and test data; check the ext4 filesystem after unmounting.
+7. Require the fresh persisted success result from that installed-system boot.
+   The probe directory must not already exist when the test installs its
+   service. Remove the temporary service and test data; check the ext4
+   filesystem after unmounting.
+
+Success messages on the serial console are diagnostic only: kernel messages
+can interleave with them and split a success token. The durable installation
+manifest and fresh boot-test result determine success, together with the
+filesystem, package, configuration and QEMU-exit checks. Fatal console messages
+and timeouts still fail the test; the complete serial log is retained.
 
 Debian, Ubuntu, Kubuntu and Fedora use the same external kernel and generic
 initramfs as the provisioner. Native Bazzite uses the upstream kernel/initramfs

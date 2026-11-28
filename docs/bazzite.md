@@ -52,6 +52,12 @@ Arbitrary extra RPMs are not applied by the provisioning `packages` option for
 this profile. Use Bazzite's supported application installation or image
 customization mechanisms after installation.
 
+The upstream image's `display-manager.service` selection is preserved and
+checked with `systemctl --root ... is-enabled`. Current desktop Bazzite inherits
+Plasma Login from Kinoite; Bazzite's separate Deck build switches to SDDM. The
+provisioner enables NetworkManager and selects the graphical target without
+replacing the upstream login manager.
+
 The container cache and bootc temporary files live on the target while it is
 being installed and are removed after success. An 80 GiB target is required by
 the profile; sparse CI disks still need enough actual host space for the
@@ -69,6 +75,9 @@ installed later by Bazzite's own setup flows may require additional downloads.
 
 - [Bazzite container build](https://github.com/ublue-os/bazzite/blob/main/Containerfile)
 - [Bazzite generic initramfs](https://github.com/ublue-os/bazzite/blob/main/build_files/build-initramfs.sh)
+- [Fedora and Kinoite's switch to Plasma Login](https://fedoraproject.org/wiki/Changes/PlasmaLoginManager)
+- [Desktop KDE configuration at the tested image revision](https://github.com/ublue-os/bazzite/blob/b42cdec64f91b8218ff710724099cce6245805e0/build_files/bazzite/desktop_env/configure-kde.sh)
+- [Separate Deck login-manager configuration at that revision](https://github.com/ublue-os/bazzite/blob/b42cdec64f91b8218ff710724099cce6245805e0/build_files/bazzite-deck/01-configure-desktop.sh)
 - [bootc installation to a mounted filesystem](https://bootc.dev/bootc/man/bootc-install-to-filesystem.8.html)
 - [bootc bootloader selection](https://bootc.dev/bootc/bootc-bootloaders.7.html)
 - [OSTree root preparation](https://ostreedev.github.io/ostree/man/ostree-prepare-root.html)

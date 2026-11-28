@@ -64,7 +64,7 @@
       "expected_packages": ["plasma-workspace", "bootc"],
       "expected_executables": ["/usr/bin/plasmashell", "/usr/bin/systemctl", "/usr/bin/bootc"],
       "admin_group": "wheel",
-      "display_manager": "sddm.service",
+      "display_manager": "display-manager.service",
       "ssh_service": "sshd.service",
       "boot_method": "ostree"
     }

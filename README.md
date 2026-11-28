@@ -88,6 +88,11 @@ VM evidence includes `failed-units.log` from `systemctl --failed --no-pager`.
 The boot check requires the systemd multi-user target and the documented
 configuration checks; it does not assert that every optional distro service is
 healthy. Service failures remain visible in this diagnostic and the serial log.
+Installation success requires the on-disk completion manifest to match the
+selected profile and normalized configuration digest, followed by a fresh
+persisted result from the installed-system boot test. Console success messages
+are diagnostic because kernel output can interleave with them; fatal console
+messages and timeouts still fail the test.
 
 The manual workflow lets you select one profile or all five, and optionally
 upload installed disks. Default runs test **all five**. A single-profile run is
@@ -163,6 +168,8 @@ hash or add your SSH public key before installation. To create a SHA-512 passwor
 hash interactively, run `openssl passwd -6` and put its output in
 `user.password_hash`. With no hash, password login for the new account is locked.
 The root account is locked. SSH is enabled when authorized keys are supplied.
+SSH keys alone allow login but do not satisfy sudo's password prompt; set
+`user.password_hash` as well when the account needs administrator access.
 
 ### Configuration fields
 
@@ -220,8 +227,13 @@ namespaces and the mount APIs required by current mkosi (`mount_setattr`, Linux
 with xz decompression. Native Bazzite also requires the features used by its
 OSTree/composefs deployment, including fs-verity where applicable. Support for
 these facilities matters independently of the kernel's version string.
+Required drivers must be built into the cooperative kernel, preloaded, or
+provided by a matching module tree/initramfs. The SquashFS does not contain
+kernel modules; its init bootstrap needs tmpfs and overlayfs immediately.
 
-The installer uses DHCP. The kernel must supply working block and network
+The installer uses DHCP on Ethernet interfaces named `en*` or `eth*`; adjust
+`build/rootfs/etc/systemd/network/20-inneros.network` if the cooperative kernel
+uses another interface name. The kernel must supply working block and network
 drivers. The target distributions retain their stock services and may install
 stock kernel packages as dependencies of a desktop task; those kernels are not
 selected by the conventional InnerOS boot path.
