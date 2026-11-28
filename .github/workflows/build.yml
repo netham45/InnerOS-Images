@@ -3,6 +3,7 @@ name: Build provisioner and test installations
 on:
   push:
     branches: [main]
+    tags: ['**']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -195,3 +196,49 @@ jobs:
           [[ "$BUILD_RESULT" == success ]]
           [[ "$VM_RESULT" == success ]]
           echo 'The provisioner built and every selected distro installed and booted.' >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Release the tested provisioner
+    needs: tested
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: inneros-provisioner-${{ github.sha }}
+          path: dist
+      - name: Publish release assets and manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          assets=(
+            dist/provisioner.squashfs
+            dist/build-info.json
+            dist/SHA256SUMS
+            profiles/profiles.json
+          )
+          manifest=dist/provisioner.manifest.json
+          python3 - "${assets[@]}" > "$manifest" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          build_inputs = json.loads(Path("dist/build-info.json").read_text(encoding="utf-8"))
+          commit = build_inputs.pop("source_revision")
+          files = [Path(arg) for arg in sys.argv[1:]]
+          json.dump({
+              "repo": os.environ["GITHUB_REPOSITORY"],
+              "commit": commit,
+              "files": [{"name": path.name, "size": path.stat().st_size} for path in files],
+              "build_inputs": build_inputs,
+          }, sys.stdout, indent=2)
+          print()
+          PY
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- \
+            "$TAG" "${assets[@]}" "$manifest"
