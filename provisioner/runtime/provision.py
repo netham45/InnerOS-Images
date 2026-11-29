@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from threading import Event, Lock, Thread
 import time
 
 from config import MAX_CONFIG_BYTES, ConfigError, config_digest, device_path, load_config
@@ -26,14 +27,52 @@ TARGET_ROOT = Path("/mnt/target")
 RUNTIME_ROOT = Path("/run/inneros")
 MANIFEST = ".inneros-install.json"
 WORK_NAME = ".inneros-work"
+HEARTBEAT_SECONDS = 15
+OUTPUT_LOCK = Lock()
 
 
 class ProvisionError(RuntimeError):
     pass
 
 
+def write_line(message: str) -> None:
+    # Serialize Python's tool relays and timer messages on the journal stream.
+    with OUTPUT_LOCK:
+        print(message, flush=True)
+
+
 def log(message: str) -> None:
-    print(f"inneros: {message}", flush=True)
+    write_line(f"inneros: {message}")
+
+
+@contextmanager
+def stage(number: int, message: str, *, target: Path | None = None):
+    prefix = f"[InnerOS] {number}/6 {message}"
+    write_line(prefix)
+    done = Event()
+    started = time.monotonic()
+
+    def heartbeat() -> None:
+        while not done.wait(HEARTBEAT_SECONDS):
+            minutes, seconds = divmod(int(time.monotonic() - started), 60)
+            usage = ""
+            if target is not None:
+                try:
+                    info = os.statvfs(target)
+                except OSError:
+                    pass  # Elapsed time is still useful if disk usage is unavailable.
+                else:
+                    used = (info.f_blocks - info.f_bfree) * info.f_frsize
+                    usage = f", {used / 1024**3:.2f} GiB used on target"
+            write_line(f"{prefix}: {minutes}m{seconds:02d}s elapsed{usage}")
+
+    timer = Thread(target=heartbeat, name="provision-progress")
+    timer.start()
+    try:
+        yield
+    finally:
+        done.set()
+        timer.join()
 
 
 def run(args: list[str | Path], *, capture: bool = False, input: str | None = None,
@@ -43,6 +82,21 @@ def run(args: list[str | Path], *, capture: bool = False, input: str | None = No
     return subprocess.run(argv, check=check, text=True, input=input,
                           stdout=subprocess.PIPE if capture else None,
                           env=env)
+
+
+def run_progress(args: list[str | Path], *, env: dict | None = None) -> None:
+    argv = [str(arg) for arg in args]
+    log("+ " + shlex.join(argv))
+    # mkosi uses stderr for package output. Send both streams through one pipe
+    # so journal+console gets each line as it is emitted, including CR updates.
+    # Keep probes and commands with sensitive output on run(), not this path.
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          encoding="utf-8", errors="replace", env=env) as process:
+        for line in process.stdout:
+            write_line(line.rstrip("\n"))
+        status = process.wait()
+    if status:
+        raise subprocess.CalledProcessError(status, argv)
 
 
 def command_line() -> dict[str, str]:
@@ -221,7 +275,7 @@ def install_mkosi(config: dict, target: Path, work: Path) -> dict:
         args += ["--release", config["release"]]
     for package in config["packages"]:
         args += ["--package", package]
-    run(args + ["build"], env=env)
+    run_progress(args + ["build"], env=env)
     rootfs = output / "rootfs"
     if not rootfs.is_dir() or rootfs.is_symlink():
         raise ProvisionError("mkosi did not produce a rootfs directory")
@@ -245,7 +299,7 @@ def install_mkosi(config: dict, target: Path, work: Path) -> dict:
 
 def install_bazzite(config: dict, profile: dict, target: Path, work: Path) -> dict:
     source = config.get("bazzite_image", profile["source_image"])
-    run(["/usr/lib/inneros/backends/bazzite.sh", target, work, source])
+    run_progress(["/usr/lib/inneros/backends/bazzite.sh", target, work, source])
     boot = json.loads((work / "boot.json").read_text())
     if boot.get("method") != "ostree":
         raise ProvisionError("Bazzite backend did not supply native OSTree boot metadata")
@@ -403,19 +457,21 @@ def provision(config: dict, device: Path, config_device: Path, report: dict, *, 
     profile = profiles[config["profile"]]
     digest = report["config_sha256"]
     log(f"Profile {config['profile']}; config digest {digest}; no credentials are logged")
-    signatures = inspect_target(device, config_device, config["target"], profile["minimum_disk_gib"])
-    if signatures:
-        manifest = completed_install(device, signatures, digest, config["profile"])
-        if manifest is not None:
-            log("Matching completed installation found; leaving it untouched")
-            return manifest
-        raise ProvisionError("Target has existing signatures/data or an incomplete install. Supply a fresh blank image; automatic wiping is intentionally unavailable")
-    log(f"Formatting explicitly selected blank device {device}")
-    mkfs: list[str | Path] = ["mkfs.ext4", "-F", "-L", "INNEROS_ROOT", "-m", "0"]
-    if profile["backend"] == "bootc":
-        mkfs += ["-O", "verity"]
-    run(mkfs + [device])
-    uuid = run(["blkid", "-s", "UUID", "-o", "value", device], capture=True).stdout.strip()
+    with stage(2, f"Checking target disk {device} for {config['profile']}"):
+        signatures = inspect_target(device, config_device, config["target"], profile["minimum_disk_gib"])
+        if signatures:
+            manifest = completed_install(device, signatures, digest, config["profile"])
+            if manifest is not None:
+                log("Matching completed installation found; leaving it untouched")
+                return manifest
+            raise ProvisionError("Target has existing signatures/data or an incomplete install. Supply a fresh blank image; automatic wiping is intentionally unavailable")
+    with stage(3, f"Formatting blank target disk {device}"):
+        mkfs: list[str | Path] = ["mkfs.ext4", "-F", "-L", "INNEROS_ROOT", "-m", "0"]
+        if profile["backend"] == "bootc":
+            mkfs += ["-O", "verity"]
+        # mkfs uses libc stdio, which otherwise buffers stdout when it is a pipe.
+        run_progress(["stdbuf", "-oL", "-eL", *mkfs, device])
+        uuid = run(["blkid", "-s", "UUID", "-o", "value", device], capture=True).stdout.strip()
     with mounted(device, TARGET_ROOT, fstype="ext4", options="noatime"):
         work = TARGET_ROOT / WORK_NAME
         work.mkdir(mode=0o700)
@@ -424,30 +480,34 @@ def provision(config: dict, device: Path, config_device: Path, report: dict, *, 
             "config_sha256": digest, "started_at": datetime.now(timezone.utc).isoformat(),
         })
         if profile["backend"] == "mkosi":
-            boot = install_mkosi(config, TARGET_ROOT, work)
+            with stage(4, "Downloading and installing packages with mkosi", target=TARGET_ROOT):
+                boot = install_mkosi(config, TARGET_ROOT, work)
         elif profile["backend"] == "bootc":
-            boot = install_bazzite(config, profile, TARGET_ROOT, work)
+            with stage(4, "Installing Bazzite from its upstream image", target=TARGET_ROOT):
+                boot = install_bazzite(config, profile, TARGET_ROOT, work)
         else:
             raise ProvisionError("Unknown profile backend")
         report["boot"] = boot
         check_fstab = verify_fstab and boot["method"] == "direct"
         if check_fstab:
             fstab = stock_fstab(TARGET_ROOT)
-        release = configure_root(config, profile, TARGET_ROOT, boot)
-        report["os_release"] = release
-        if check_fstab and stock_fstab(TARGET_ROOT) != fstab:
-            raise ProvisionError("/etc/fstab differs from the stock mkosi output")
-        shutil.rmtree(work)
-        os.sync()
-        manifest = {
-            "schema_version": 1, "state": "complete", "profile": config["profile"],
-            "config_sha256": digest, "root_uuid": uuid, "boot": boot,
-            "os_release": release, "hostname": config["hostname"],
-            "completed_at": datetime.now(timezone.utc).isoformat(),
-        }
-        atomic_json(TARGET_ROOT / MANIFEST, manifest)
-        (TARGET_ROOT / ".inneros-installing.json").unlink()
-        os.sync()
+        with stage(5, "Configuring the installed system and user account", target=TARGET_ROOT):
+            release = configure_root(config, profile, TARGET_ROOT, boot)
+            report["os_release"] = release
+            if check_fstab and stock_fstab(TARGET_ROOT) != fstab:
+                raise ProvisionError("/etc/fstab differs from the stock mkosi output")
+        with stage(6, "Saving installation metadata and syncing the target disk", target=TARGET_ROOT):
+            shutil.rmtree(work)
+            os.sync()
+            manifest = {
+                "schema_version": 1, "state": "complete", "profile": config["profile"],
+                "config_sha256": digest, "root_uuid": uuid, "boot": boot,
+                "os_release": release, "hostname": config["hostname"],
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            atomic_json(TARGET_ROOT / MANIFEST, manifest)
+            (TARGET_ROOT / ".inneros-installing.json").unlink()
+            os.sync()
     return manifest
 
 
@@ -463,25 +523,26 @@ def main() -> int:
         try:
             if os.geteuid() != 0:
                 raise ProvisionError("Provisioning requires root")
-            raw_config = "inneros.config_raw" in args
-            if raw_config and "inneros.config" in args:
-                raise ConfigError("Use either inneros.config_raw or inneros.config, not both")
-            if raw_result:
-                candidate = wait_for_device(device_path(args["inneros.result_raw"], "inneros.result_raw"))
-                disk = inspect_writable_disk(candidate, "Result device")
-                if int(disk["size"]) < DEVICE_BYTES or disk_signatures(candidate):
-                    raise ProvisionError(f"Result device must be blank and at least {DEVICE_BYTES} bytes")
-                result_device = candidate
-            config_device = find_config_device(args)
-            if result_device is not None and block_identity(result_device) == block_identity(config_device):
-                result_device = None
-                raise ProvisionError("The config device cannot be the result device")
-            config = read_configuration(config_device, raw=raw_config)
-            report.update(profile=config["profile"], config_sha256=config_digest(config))
-            device = wait_for_device(config["target"]["device"])
-            if result_device is not None and block_identity(result_device) == block_identity(device):
-                result_device = None
-                raise ProvisionError("The result device cannot be the target")
+            with stage(1, "Reading installation configuration"):
+                raw_config = "inneros.config_raw" in args
+                if raw_config and "inneros.config" in args:
+                    raise ConfigError("Use either inneros.config_raw or inneros.config, not both")
+                if raw_result:
+                    candidate = wait_for_device(device_path(args["inneros.result_raw"], "inneros.result_raw"))
+                    disk = inspect_writable_disk(candidate, "Result device")
+                    if int(disk["size"]) < DEVICE_BYTES or disk_signatures(candidate):
+                        raise ProvisionError(f"Result device must be blank and at least {DEVICE_BYTES} bytes")
+                    result_device = candidate
+                config_device = find_config_device(args)
+                if result_device is not None and block_identity(result_device) == block_identity(config_device):
+                    result_device = None
+                    raise ProvisionError("The config device cannot be the result device")
+                config = read_configuration(config_device, raw=raw_config)
+                report.update(profile=config["profile"], config_sha256=config_digest(config))
+                device = wait_for_device(config["target"]["device"])
+                if result_device is not None and block_identity(result_device) == block_identity(device):
+                    result_device = None
+                    raise ProvisionError("The result device cannot be the target")
             report = provision(config, device, config_device, report, verify_fstab=args.get("inneros.test") == "1")
         except (ProvisionError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
             report["error"] = str(exc)[:4096]
@@ -495,6 +556,7 @@ def main() -> int:
                 complete = False
         if complete:
             log(f"INNEROS_PROVISION_SUCCESS {report['profile']}")
+            write_line(f"[InnerOS] Done: {report['profile']} installation complete")
         elif "error" in report:
             log(f"INNEROS_PROVISION_FAILED: {report['error']}")
         if raw_result or (complete and config["on_success"] == "poweroff"):

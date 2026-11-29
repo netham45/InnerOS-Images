@@ -1,0 +1,3 @@
+// Use readable package progress on the non-interactive journal stream.
+quiet "0";
+Dpkg::Progress-Fancy "false";

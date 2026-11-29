@@ -41,6 +41,15 @@ during installation, not in that RAM overlay. mkosi's resulting root directory
 is moved into place on the same filesystem, preserving ownership, hardlinks,
 ACLs, and extended attributes without making a second full copy.
 
+During installation, `[InnerOS]` stage messages and the tools' normal progress
+appear on the guest console and in `journalctl -u inneros-provision.service`.
+The package profiles download and install packages in one mkosi step; Bazzite
+prints separate notices for the image download and the native OSTree deployment.
+Long stages report elapsed time every 15 seconds, plus space used on the
+target filesystem once mounted. This is target usage, not a download total.
+`Done` is printed once the target has been synced and the result is published
+when a result drive is attached.
+
 ## Profiles
 
 | Config `profile` | Upstream source | Desktop | Minimum target |

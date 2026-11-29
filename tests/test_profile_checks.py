@@ -28,7 +28,7 @@ class TemplateChecks(unittest.TestCase):
                 raise provision.ProvisionError("stop before building")
 
             with patch.object(provision, "PROFILE_ROOT", ROOT / "profiles"), \
-                 patch.object(provision, "run", side_effect=inspect_command), \
+                 patch.object(provision, "run_progress", side_effect=inspect_command), \
                  self.assertRaisesRegex(provision.ProvisionError, "stop before building"):
                 provision.install_mkosi({"profile": "kubuntu", "hostname": "inneros",
                                          "timezone": "Etc/UTC", "packages": []}, work.parent, work)

@@ -45,6 +45,7 @@ cleanup() {
 trap cleanup EXIT
 
 export TMPDIR="$work/tmp"
+printf '%s\n' '[InnerOS] Resolving the upstream Bazzite image'
 source_digest=$(skopeo inspect --override-arch amd64 --override-os linux \
     --format '{{.Digest}}' "docker://$source_image")
 [[ $source_digest =~ ^sha256:[0-9a-f]{64}$ ]] || {
@@ -52,7 +53,8 @@ source_digest=$(skopeo inspect --override-arch amd64 --override-os linux \
     exit 1
 }
 resolved_image="ghcr.io/ublue-os/bazzite@$source_digest"
-podman pull --arch amd64 "$resolved_image"
+printf '%s\n' '[InnerOS] Downloading the Bazzite image with Podman'
+podman pull --quiet=false --arch amd64 "$resolved_image"
 
 # Alongside installation first clears an existing boot directory. This is a
 # freshly formatted disk, so provide that directory before invoking bootc.
@@ -61,6 +63,7 @@ mkdir -p "$target/boot"
 # Use the installer bundled in the actual upstream image so its OSTree,
 # SELinux, and bootc configuration stay matched. Alongside mode preserves the
 # explicitly reserved build cache on this otherwise freshly formatted target.
+printf '%s\n' '[InnerOS] Writing the native OSTree deployment with bootc'
 podman run --rm --name inneros-bazzite-install --pull=never \
     --privileged --pid=host --ipc=host --network=host \
     --security-opt label=disable \

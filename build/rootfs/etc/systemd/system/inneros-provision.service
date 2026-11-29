@@ -10,10 +10,13 @@ ExecStart=/usr/bin/python3 /usr/lib/inneros/provision.py
 Environment=PYTHONUNBUFFERED=1
 Environment=MKOSI_FORCE_USERNS_FALLBACK=1
 Environment=LANG=C.UTF-8
+Environment=TERM=dumb
 TimeoutStartSec=infinity
 RemainAfterExit=yes
 StandardOutput=journal+console
 StandardError=journal+console
+# Keep package and deployment output in the journal even during large bursts.
+LogRateLimitIntervalSec=0
 # mkosi and bootc deliberately need the real device tree, mount namespaces and
 # cgroups. Do not add PrivateDevices, PrivateUsers, or a system-call sandbox.
 
