@@ -77,9 +77,12 @@ The Bazzite CI job tests its installed upstream kernel/initramfs. See
 
 ## Build and test in GitHub Actions
 
-The [build workflow](.github/workflows/build.yml) runs on pushes to `main`, pull
-requests, and manual **Actions → Build provisioner and test installations → Run
-workflow** requests. It has four stages:
+The [release workflow](.github/workflows/build.yml) runs only on `v*` tag
+pushes. It builds and publishes the SquashFS without booting VMs or building
+their external kernel/initramfs.
+
+Use **Actions → Test provisioner installations → Run workflow** to launch
+the [manual test workflow](.github/workflows/tests.yml). It has four stages:
 
 1. **Validate:** configuration and target-selection tests, Python compilation,
    shell syntax checks, and ShellCheck.
@@ -278,7 +281,7 @@ coexistence, GPU acceleration, sound, or an interactive desktop session.
 | `examples/`, `schema/` | Config-drive examples and JSON schema |
 | `scripts/` | SquashFS build, test kernel/initramfs build, config-image creator |
 | `ci/`, `tests/` | QEMU lifecycle, evidence collection, and fast validation tests |
-| `.github/workflows/build.yml` | Build and VM-test pipeline |
+| `.github/workflows/` | Tag-only publishing, shared provisioner build, and manual VM tests |
 
 mkosi is pinned by full source commit in `build/versions.env`. Fedora packages,
 distro repositories, and Bazzite's default `stable` tag receive upstream

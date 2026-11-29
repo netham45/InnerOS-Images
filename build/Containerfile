@@ -52,7 +52,6 @@ COPY provisioner/runtime/ /usr/lib/inneros/
 COPY provisioner/backends/ /usr/lib/inneros/backends/
 COPY profiles/ /usr/share/inneros/profiles/
 COPY build/rootfs/ /
-COPY --from=test-kernel /artifacts/ /opt/inneros-ci/
 
 RUN chmod 0755 /usr/lib/inneros/init /usr/lib/inneros/provision-failed \
         /usr/share/inneros/profiles/seed-ubuntu-snaps.sh \
@@ -67,6 +66,7 @@ RUN chmod 0755 /usr/lib/inneros/init /usr/lib/inneros/provision-failed \
     && systemctl enable systemd-networkd.service systemd-resolved.service \
         systemd-networkd-wait-online.service inneros-provision.service \
     && systemctl set-default multi-user.target \
+    && mkdir -p /opt/inneros-ci \
     && rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
         | sort > /opt/inneros-ci/provisioner-packages.txt \
     && printf '{"fedora_release":"%s","mkosi_commit":"%s","source_revision":"%s"}\n' \
@@ -75,3 +75,6 @@ RUN chmod 0755 /usr/lib/inneros/init /usr/lib/inneros/provision-failed \
 
 ENV LANG=C.UTF-8
 CMD ["/sbin/init"]
+
+FROM provisioner AS provisioner-test
+COPY --from=test-kernel /artifacts/ /opt/inneros-ci/

@@ -1,0 +1,50 @@
+name: Build immutable provisioner
+
+on:
+  workflow_call:
+    inputs:
+      include_test_kernel:
+        description: Include external kernel and initramfs for VM tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install SquashFS build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends squashfs-tools
+      - name: Build the SquashFS
+        env:
+          INCLUDE_TEST_KERNEL: ${{ inputs.include_test_kernel }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          options=()
+          if [[ "$INCLUDE_TEST_KERNEL" != true ]]; then options+=(--release-only); fi
+          sudo bash scripts/build-provisioner.sh dist "${options[@]}" 2>&1 | tee dist/build.log
+      - name: Publish the provisioner artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: inneros-provisioner-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Preserve build log on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-failure-${{ github.sha }}
+          path: dist/build.log
+          if-no-files-found: ignore
+          retention-days: 14

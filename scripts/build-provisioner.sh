@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Build the reusable installer and the separate stock-kernel CI harness.
+# Build the reusable installer; include the stock-kernel CI harness unless --release-only is passed.
 set -euo pipefail
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=build/versions.env
 source "$repo_dir/build/versions.env"
 output=${1:-"$repo_dir/dist"}
+target=provisioner-test
+case ${2:-} in
+    '') ;;
+    --release-only) target=provisioner ;;
+    *) printf 'Usage: %s [OUTPUT] [--release-only]\n' "$0" >&2; exit 2 ;;
+esac
 mkdir -p "$output"
 output=$(cd -- "$output" && pwd)
 if [[ -e "$output/provisioner.squashfs" ]]; then
@@ -31,7 +37,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker build --pull --platform linux/amd64 \
+docker build --pull --platform linux/amd64 --target "$target" \
     --file "$repo_dir/build/Containerfile" \
     --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
     --build-arg "MKOSI_COMMIT=$MKOSI_COMMIT" \
@@ -57,7 +63,10 @@ docker export "$container_id" | \
 "${privileged[@]}" chown "$(id -u):$(id -g)" "$output/provisioner.squashfs"
 (
     cd "$output"
-    sha256sum provisioner.squashfs vmlinuz initrd.img kernel-version \
-        provisioner-packages.txt build-info.json > SHA256SUMS
+    files=(provisioner.squashfs build-info.json)
+    if [[ $target == provisioner-test ]]; then
+        files+=(vmlinuz initrd.img kernel-version provisioner-packages.txt)
+    fi
+    sha256sum "${files[@]}" > SHA256SUMS
 )
 printf 'Built %s/provisioner.squashfs\n' "$output"
