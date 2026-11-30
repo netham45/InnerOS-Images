@@ -27,7 +27,7 @@ defaults:
 jobs:
   validate:
     name: Validate configuration and scripts
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, local-ubuntu]
     timeout-minutes: 15
     outputs:
       profiles: ${{ steps.matrix.outputs.profiles }}
