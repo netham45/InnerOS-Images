@@ -58,5 +58,5 @@ jobs:
           }, sys.stdout, indent=2)
           print()
           PY
-          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes -- \
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease -- \
             "$TAG" "${assets[@]}" "$manifest"
