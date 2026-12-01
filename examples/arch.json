@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "profile": "arch",
+  "target": {
+    "device": "/dev/disk/by-id/virtio-INNEROS_TARGET",
+    "serial": "INNEROS_TARGET",
+    "allow_format": true
+  },
+  "hostname": "inneros",
+  "timezone": "Etc/UTC",
+  "user": {
+    "name": "inneros",
+    "admin": true,
+    "ssh_authorized_keys": []
+  },
+  "packages": [],
+  "on_success": "poweroff"
+}

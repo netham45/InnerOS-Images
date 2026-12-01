@@ -20,6 +20,7 @@
         "ubuntu",
         "kubuntu",
         "fedora",
+        "arch",
         "bazzite"
       ]
     },
@@ -139,6 +140,22 @@
       "else": {
         "properties": {
           "bazzite_image": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "profile": {
+            "const": "arch"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "release": {
+            "const": "rolling"
+          }
         }
       }
     }

@@ -11,6 +11,9 @@ def venus_files(root: Path, distribution: str) -> dict[str, str]:
     if distribution in {"fedora", "bazzite"}:
         manifest = "/usr/share/vulkan/icd.d/virtio_icd.x86_64.json"
         library = "/usr/lib64/libvulkan_virtio.so"
+    elif distribution == "arch":
+        manifest = "/usr/share/vulkan/icd.d/virtio_icd.json"
+        library = "/usr/lib/libvulkan_virtio.so"
     else:
         manifest = "/usr/share/vulkan/icd.d/virtio_icd.json"
         library = "/usr/lib/x86_64-linux-gnu/libvulkan_virtio.so"

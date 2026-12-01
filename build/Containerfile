@@ -16,15 +16,15 @@ ARG SOURCE_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/netham45/InnerOS-Images"
 LABEL org.opencontainers.image.revision="${SOURCE_REVISION}"
 
-# APT/dpkg, DNF, and their archive keyrings are installed from Fedora's own
-# repositories. These are the same package families mkosi's Fedora tools tree
+# APT/dpkg, DNF, pacman, and their archive keyrings are installed from Fedora's
+# own repositories. These cover the same package families mkosi's Fedora tools tree
 # uses, without downloading an additional tools tree during each installation.
 RUN dnf -y --setopt=install_weak_deps=False install \
-        acl apt apt-utils attr bash btrfs-progs ca-certificates coreutils \
+        acl apt apt-utils archlinux-keyring attr bash btrfs-progs ca-certificates coreutils \
         cpio createrepo_c curl-minimal dbus-broker debian-keyring distribution-gpg-keys dnf5 dnf5-plugins \
         dosfstools dpkg e2fsprogs erofs-utils findutils gawk glibc-langpack-en \
         gnupg2 grep gzip iproute iputils keyutils kmod less libseccomp \
-        openssl ostree podman policycoreutils python3 python3-pefile qemu-img rsync sed \
+        openssl ostree pacman podman policycoreutils python3 python3-pefile qemu-img rsync sed \
         shadow-utils skopeo squashfs-tools systemd systemd-networkd \
         systemd-resolved systemd-udev tar ubu-keyring util-linux xfsprogs xz zstd \
     && dnf clean all
@@ -46,7 +46,8 @@ RUN test -n "${MKOSI_COMMIT}" \
     && rm -rf /tmp/mkosi.tar.gz /tmp/mkosi-src \
     && mkosi --version \
     && test -f /usr/share/keyrings/debian-archive-keyring.gpg \
-    && test -f /usr/share/keyrings/ubuntu-archive-keyring.gpg
+    && test -f /usr/share/keyrings/ubuntu-archive-keyring.gpg \
+    && test -f /usr/share/pacman/keyrings/archlinux.gpg
 
 COPY provisioner/runtime/ /usr/lib/inneros/
 COPY provisioner/backends/ /usr/lib/inneros/backends/

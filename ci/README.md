@@ -4,9 +4,8 @@ The workflow builds one `provisioner.squashfs`, then downloads that exact artifa
 into each distro test job. The installation runs **inside QEMU**. It is not a
 host-side mkosi build passed off as an installer test.
 
-Every push to `main` and every pull request tests all five profiles and a
-core-like Kubuntu run. A manual `workflow_dispatch` can select any one job or
-`all`. None uses `continue-on-error`.
+The manual `workflow_dispatch` can test all six profiles and the core-like
+Kubuntu run, or select one job. None uses `continue-on-error`.
 
 ## Test sequence
 
@@ -54,7 +53,7 @@ manifest and fresh boot-test result determine success, together with the
 filesystem, package, configuration and QEMU-exit checks. Fatal console messages
 and timeouts still fail the test; the complete serial log is retained.
 
-Debian, Ubuntu, Kubuntu and Fedora use the same external kernel and generic
+Debian, Ubuntu, Kubuntu, Fedora and Arch use the same external kernel and generic
 initramfs as the provisioner and each has one target-boot attempt. Native Bazzite
 uses the upstream kernel/initramfs and OSTree arguments selected by its current
 BLS entries. The original installation manifest remains unchanged as evidence

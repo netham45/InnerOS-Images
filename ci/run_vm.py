@@ -39,6 +39,7 @@ EXPECTED_IDS = {
     "ubuntu": {"ubuntu"},
     "kubuntu": {"ubuntu"},
     "fedora": {"fedora"},
+    "arch": {"arch"},
     "bazzite": {"bazzite"},
 }
 DESKTOP_EXECUTABLES = {
@@ -46,6 +47,7 @@ DESKTOP_EXECUTABLES = {
     "ubuntu": "/usr/bin/gnome-shell",
     "kubuntu": "/usr/bin/plasmashell",
     "fedora": "/usr/bin/gnome-shell",
+    "arch": "/usr/bin/gnome-shell",
     "bazzite": "/usr/bin/plasmashell",
 }
 PROBE_FILES = (
@@ -478,6 +480,16 @@ def validate_installation_manifest(manifest, profile, config):
 
 
 def package_inventory(deployment, distribution):
+    if distribution == "arch":
+        packages = []
+        for desc in sorted(rooted(deployment, "/var/lib/pacman/local").glob("*/desc")):
+            if desc.is_symlink() or desc.parent.is_symlink():
+                raise RuntimeError(f"Unexpected symlink in installed pacman database: {desc}")
+            fields = dict(section.split("\n", 1) for section in desc.read_text().strip().split("\n\n"))
+            packages.append({"name": fields["%NAME%"], "version": fields["%VERSION%"],
+                             "architecture": fields["%ARCH%"]})
+        return packages
+
     if distribution in {"debian", "ubuntu"}:
         command = ["dpkg-query", "-W", "-f=${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\n"]
     else:
@@ -497,6 +509,9 @@ def excluded_package_patterns(distribution):
     if distribution in {"debian", "ubuntu"}:
         path = REPOSITORY / "profiles/apt-sandbox/etc/apt/preferences.d/inneros-external-kernel"
         return next(line.split()[1:] for line in path.read_text().splitlines() if line.startswith("Package:"))
+    if distribution == "arch":
+        return ("linux", "linux-lts", "linux-zen", "linux-hardened", "linux-rt", "linux-rt-lts",
+                "linux-firmware*", "amd-ucode", "intel-ucode", "grub", "mkinitcpio", "dracut")
     path = REPOSITORY / "profiles/fedora/mkosi.sandbox/etc/dnf/dnf.conf"
     settings = ConfigParser()
     settings.read(path)

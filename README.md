@@ -17,7 +17,7 @@ The PS5 configuration runs as a foreground game session, with a Linux desktop, g
 
 **InnerOS-Images** builds the Linux installer used to create distribution installations for InnerOS. It provides a reusable, read-only `provisioner.squashfs` rather than shipping a separate prebuilt disk image for every distribution.
 
-The provisioner installs packages and configures a selected root filesystem using upstream distribution sources. Debian, Ubuntu, Kubuntu, and Fedora use **mkosi**; Bazzite uses its upstream **bootc/OSTree** image. The installed systems use the InnerOS kernel and do not need a PS5-specific kernel or bootloader.
+The provisioner installs packages and configures a selected root filesystem using upstream distribution sources. Debian, Ubuntu, Kubuntu, Fedora, and Arch Linux use **mkosi**; Bazzite uses its upstream **bootc/OSTree** image. The installed systems use the InnerOS kernel and do not need a PS5-specific kernel or bootloader.
 
 Available installer profiles:
 
@@ -27,6 +27,7 @@ Available installer profiles:
 | `ubuntu` | Ubuntu 26.04 LTS | Ubuntu Desktop |
 | `kubuntu` | Ubuntu 26.04 LTS | KDE Plasma |
 | `fedora` | Fedora 45 | Workstation / GNOME |
+| `arch` | Arch Linux (pinned rolling snapshot) | GNOME |
 | `bazzite` | Official Bazzite image | KDE |
 
 ---
@@ -66,5 +67,5 @@ Most profiles boot from a direct ext4 root with their normal `/sbin/init`. Bazzi
 
 ## Credits
 
-Uses [systemd/mkosi](https://github.com/systemd/mkosi), [bootc](https://bootc.dev/), and the upstream Debian, Ubuntu, Fedora, and Bazzite distributions. Their respective licenses and trademarks remain with the upstream projects.
+Uses [systemd/mkosi](https://github.com/systemd/mkosi), [bootc](https://bootc.dev/), and the upstream Debian, Ubuntu, Fedora, Arch Linux, and Bazzite distributions. Their respective licenses and trademarks remain with the upstream projects.
 

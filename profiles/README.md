@@ -2,8 +2,9 @@
 
 All profiles target x86-64. The package profiles build native installations from
 the distribution's own signed repositories using mkosi. They use the upstream
-desktop tasks or metapackages, including recommended packages; they do not
-replace those desktops with a headless image for CI.
+desktop tasks, metapackages, or package groups, including recommended packages
+where the distro provides them; they do not replace the desktop with a headless
+image for CI.
 
 | Profile | Release | Desktop selection | Installer |
 | --- | --- | --- | --- |
@@ -11,6 +12,7 @@ replace those desktops with a headless image for CI.
 | `ubuntu` | Ubuntu 26.04 LTS / `resolute` | `ubuntu-desktop` | mkosi / APT |
 | `debian` | Debian 13 / `trixie` | `task-gnome-desktop` | mkosi / APT |
 | `fedora` | Fedora 45 | `@workstation-product-environment` | mkosi / DNF5 |
+| `arch` | Arch Linux rolling / Archive `2026/11/25` | `gnome` | mkosi / pacman |
 | `bazzite` | Upstream `stable` image | Bazzite KDE | native bootc / OSTree |
 
 Direct roots use the external kernel. `Bootable=no` disables mkosi boot
@@ -30,6 +32,11 @@ inventoried but are not used to boot the InnerOS root. Bazzite is exempt from
 these exclusions: native bootc and BLS use its upstream kernel and initramfs.
 The distro package databases and normal upgrade configuration remain intact.
 
+Arch installs `base` and the official `gnome` group from signed `core` and `extra`
+packages, with no AUR. GNOME and GDM provide the same stock Wayland desktop
+stack as the other GNOME profiles. The image uses the external kernel, so no
+Arch kernel, bootloader, firmware, or initramfs builder is selected.
+
 Ubuntu and Kubuntu select NetworkManager with Netplan and seed `snapd`, `core`,
 `bare`, `core26`, `gnome-core26`, `mesa-2604`, `gtk-common-themes` and `firefox`
 with the distro's `snap prepare-image --classic` and Snap Store assertions.
@@ -41,7 +48,7 @@ the Venus 25.2 baseline: **no supported accelerated Vulkan** on that default
 profile, even though it includes the ICD. CI records the exact Mesa package
 version, ICD paths, boot-package presence, and Ubuntu snap revisions.
 
-Minimum target capacities (32 GiB Debian, 40 GiB Ubuntu/Kubuntu/Fedora,
+Minimum target capacities (32 GiB Debian, 40 GiB Ubuntu/Kubuntu/Fedora/Arch,
 80 GiB Bazzite) include package downloads, build workspace and slack, not just
 the installed desktop. Use 64 GiB or larger for direct roots if adding a large
 package selection; sparse sizing does not replace real free host storage.
@@ -52,18 +59,24 @@ network configuration. Desktop graphics and input still depend on the external
 kernel's drivers. The test stage checks installed desktop packages and a real
 systemd boot, not accelerated graphics on PS5 hardware.
 
-Release identifiers are deliberately named, rather than tracking the next
-release through aliases such as `stable` or `latest`. Package revisions within
-the release repositories remain current. Bazzite's rolling `stable` tag is
-recorded as a resolved image digest in installation metadata. See
-[Bazzite's boot contract](../docs/bazzite.md) before using it with a launcher that
-expects a conventional filesystem root.
+Versioned releases are named rather than tracking aliases such as `stable` or
+`latest`; package revisions within those release repositories remain current.
+Arch is rolling, so mkosi uses a dated Arch Linux Archive snapshot for the
+installation only. The installed pacman configuration and mirror list stay
+stock. Before the first upgrade, select an official mirror in
+`/etc/pacman.d/mirrorlist` and initialize the package keyring with
+`sudo pacman-key --init` and `sudo pacman-key --populate archlinux`.
+Bazzite's rolling `stable` tag is recorded as a resolved image digest in
+installation metadata. See [Bazzite's boot contract](../docs/bazzite.md)
+before using it with a launcher that expects a conventional filesystem root.
 
 ## Release and tooling references
 
 - [Debian releases](https://www.debian.org/releases/)
 - [Ubuntu release list](https://ubuntu.com/project/docs/release-team/list-of-releases/)
 - [Fedora Workstation downloads](https://fedoraproject.org/workstation/download/)
+- [Arch Linux Archive snapshot](https://archive.archlinux.org/repos/2026/11/25/)
+- [Arch GNOME package group](https://archlinux.org/groups/x86_64/gnome/)
 - [Kubuntu metapackage](https://packages.ubuntu.com/resolute/kubuntu-desktop)
 - [Ubuntu desktop metapackage](https://packages.ubuntu.com/resolute/ubuntu-desktop)
 - [mkosi v27.1 manual](https://github.com/systemd/mkosi/blob/v27.1/mkosi/resources/man/mkosi.1.md)

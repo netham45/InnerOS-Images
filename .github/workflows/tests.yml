@@ -7,7 +7,7 @@ on:
         description: Installation profile to test
         type: choice
         default: all
-        options: [all, kubuntu, ubuntu, debian, fedora, bazzite, core-like]
+        options: [all, kubuntu, ubuntu, debian, fedora, arch, bazzite, core-like]
       upload_targets:
         description: Also upload the installed test disks (large)
         type: boolean
@@ -40,7 +40,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os
-          profiles = ['kubuntu', 'ubuntu', 'debian', 'fedora', 'bazzite', 'core-like']
+          profiles = ['kubuntu', 'ubuntu', 'debian', 'fedora', 'arch', 'bazzite', 'core-like']
           selected = os.environ['SELECTED_PROFILE']
           if selected != 'all':
               if selected not in profiles:

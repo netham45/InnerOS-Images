@@ -411,7 +411,7 @@ def configure_root(config: dict, profile: dict, target: Path, boot: dict) -> dic
             chroot(root, "/usr/bin/chown", "-R", f"{name}:{name}", ssh)
             run(["systemctl", "--root", root, "enable", profile["ssh_service"]])
         if boot["method"] == "direct":
-            # All four desktop profiles use NetworkManager. A bootstrap preset
+            # Direct-root desktop profiles use NetworkManager. A bootstrap preset
             # can also enable networkd, whose wait-online unit then times out
             # because NetworkManager owns the interfaces (observed in VM CI).
             networkd_units = [unit for unit in (

@@ -53,6 +53,20 @@
       "display_manager": "gdm.service",
       "ssh_service": "sshd.service"
     },
+    "arch": {
+      "backend": "mkosi",
+      "distribution": "arch",
+      "release": "rolling",
+      "snapshot": "2026/11/25",
+      "minimum_disk_gib": 40,
+      "desktop": "gnome",
+      "expected_os_id": "arch",
+      "expected_packages": ["base", "gnome-shell", "gdm", "networkmanager", "mesa", "vulkan-virtio", "pipewire-pulse", "wireplumber", "pacman", "archlinux-keyring", "sudo", "openssh"],
+      "expected_executables": ["/usr/bin/gnome-shell", "/usr/bin/systemctl", "/usr/bin/pacman"],
+      "admin_group": "wheel",
+      "display_manager": "gdm.service",
+      "ssh_service": "sshd.service"
+    },
     "bazzite": {
       "backend": "bootc",
       "distribution": "bazzite",

@@ -125,6 +125,29 @@ class VMTransportTests(unittest.TestCase):
 
 
 class PackagePolicyTests(unittest.TestCase):
+    def test_arch_inventory_reads_native_package_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "var/lib/pacman/local"
+            database.mkdir(parents=True)
+            (database / "ALPM_DB_VERSION").write_text("9\n")
+            for name, version, arch in (("base", "3-3", "any"), ("mesa", "1:26.3.1-3", "x86_64")):
+                package = database / f"{name}-{version}"
+                package.mkdir()
+                (package / "desc").write_text(f"%NAME%\n{name}\n\n%VERSION%\n{version}\n\n"
+                                              f"%ARCH%\n{arch}\n\n%VALIDATION%\npgp\nsha256\n\n")
+            self.assertEqual(vm.package_inventory(root, "arch"), [
+                {"name": "base", "version": "3-3", "architecture": "any"},
+                {"name": "mesa", "version": "1:26.3.1-3", "architecture": "x86_64"},
+            ])
+
+    def test_arch_headers_are_not_an_external_kernel_payload(self):
+        patterns = vm.excluded_package_patterns("arch")
+        self.assertFalse(any(fnmatchcase("linux-api-headers", pattern) for pattern in patterns))
+        for package in ("linux", "linux-lts", "linux-firmware-intel", "grub", "mkinitcpio"):
+            with self.subTest(package=package):
+                self.assertTrue(any(fnmatchcase(package, pattern) for pattern in patterns))
+
     def test_documented_hard_dependencies_are_not_filtered(self):
         required = {
             "ubuntu": ("grub2-common",),

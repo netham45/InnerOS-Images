@@ -37,6 +37,7 @@ class TemplateChecks(unittest.TestCase):
         for distro, json_name, libdir in (
             ("ubuntu", "virtio_icd.json", "usr/lib/x86_64-linux-gnu"),
             ("fedora", "virtio_icd.x86_64.json", "usr/lib64"),
+            ("arch", "virtio_icd.json", "usr/lib"),
         ):
             with self.subTest(distro=distro), tempfile.TemporaryDirectory() as path:
                 root = Path(path)

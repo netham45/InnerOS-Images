@@ -8,7 +8,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Any
 
-PROFILES = {"debian", "ubuntu", "kubuntu", "fedora", "bazzite"}
+PROFILES = {"debian", "ubuntu", "kubuntu", "fedora", "arch", "bazzite"}
 MAX_CONFIG_BYTES = 1024 * 1024
 PASSWORD_HASH = re.compile(
     r"\$(?:6\$(?:rounds=[1-9][0-9]{3,8}\$)?[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}"
@@ -63,7 +63,7 @@ def validate_config(raw: Any) -> dict:
         raise ConfigError("schema_version must be 1")
     profile = raw.get("profile")
     if not isinstance(profile, str) or profile not in PROFILES:
-        raise ConfigError("profile must be debian, ubuntu, kubuntu, fedora, or bazzite")
+        raise ConfigError(f"profile must be one of: {', '.join(sorted(PROFILES))}")
     target = _object(raw.get("target"), "target", {"device", "allow_format", "serial"})
     if target.get("allow_format") is not True:
         raise ConfigError("target.allow_format must explicitly be true; only a blank device is accepted")
@@ -116,6 +116,8 @@ def validate_config(raw: Any) -> dict:
         if profile == "bazzite":
             raise ConfigError("Use bazzite_image, not release, to choose a Bazzite version")
         result["release"] = _string(raw["release"], "release", r"[A-Za-z0-9][A-Za-z0-9._-]*", 64)
+        if profile == "arch" and result["release"] != "rolling":
+            raise ConfigError("Arch Linux release must be rolling; the repository snapshot is fixed by the profile")
     if "bazzite_image" in raw:
         if profile != "bazzite":
             raise ConfigError("bazzite_image is only valid with the bazzite profile")

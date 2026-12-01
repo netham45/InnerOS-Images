@@ -118,6 +118,12 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             validate_config(data)
 
+    def test_arch_release_is_rolling(self):
+        data = dict(example(), profile="arch", release="rolling")
+        self.assertEqual(validate_config(data)["release"], "rolling")
+        with self.assertRaisesRegex(ConfigError, "Arch Linux release must be rolling"):
+            validate_config(dict(data, release="2026.11.25"))
+
     def test_examples_and_profile_metadata_agree(self):
         profiles = json.loads((ROOT / "profiles/profiles.json").read_text())["profiles"]
         for name, metadata in profiles.items():
@@ -136,6 +142,11 @@ class ConfigurationTests(unittest.TestCase):
                     text = (ROOT / "profiles" / name / "mkosi.conf").read_text()
                     self.assertIn("Bootable=no", text)
                     self.assertIn("Release=" + metadata["release"], text)
+                    if "snapshot" in metadata:
+                        self.assertRegex(metadata["snapshot"], r"^\d{4}/\d{2}/\d{2}$")
+                        self.assertIn("Snapshot=" + metadata["snapshot"], text.splitlines())
+        schema = json.loads((ROOT / "schema/provision.schema.json").read_text())
+        self.assertEqual(set(schema["properties"]["profile"]["enum"]), set(profiles))
 
 
 if __name__ == "__main__":
