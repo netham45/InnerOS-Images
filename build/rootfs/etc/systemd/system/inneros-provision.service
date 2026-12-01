@@ -5,7 +5,9 @@ After=network-online.target systemd-udev-settle.service
 OnFailure=inneros-provision-failed.service
 
 [Service]
-Type=oneshot
+# Complete the start job when Python execs, so systemd doesn't repaint
+# the console with a running start-job timer during installation.
+Type=exec
 ExecStart=/usr/bin/python3 /usr/lib/inneros/provision.py
 Environment=PYTHONUNBUFFERED=1
 Environment=MKOSI_FORCE_USERNS_FALLBACK=1

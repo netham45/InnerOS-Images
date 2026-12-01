@@ -61,6 +61,8 @@ Attach `provisioner.squashfs` read-only, `config.img` read-only, and the blank `
 
 See [`schema/provision.schema.json`](schema/provision.schema.json) for the configuration format and [`docs/raw-devices.md`](docs/raw-devices.md) for the raw configuration/result-device protocol. The launcher uses these artifacts to automate installation and collects the result after the provisioning session ends.
 
+The provisioner service is considered started as soon as the installer process is launched, so systemd does not display a running start-job timer over the installer’s progress. Reaching `multi-user.target` does not mean the installation is complete; use the provisioner’s completion message or the result device.
+
 ### Installed root filesystems
 
 Most profiles boot from a direct ext4 root with their normal `/sbin/init`. Bazzite uses an OSTree deployment and needs its specific root selection and boot arguments; see [`docs/bazzite.md`](docs/bazzite.md). Disk-size requirements and package choices are documented in [`profiles/README.md`](profiles/README.md).
