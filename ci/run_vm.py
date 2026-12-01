@@ -38,6 +38,8 @@ EXPECTED_IDS = {
     "debian": {"debian"},
     "ubuntu": {"ubuntu"},
     "kubuntu": {"ubuntu"},
+    "kodi": {"ubuntu"},
+    "retroarch": {"ubuntu"},
     "fedora": {"fedora"},
     "arch": {"arch"},
     "bazzite": {"bazzite"},
@@ -46,10 +48,13 @@ DESKTOP_EXECUTABLES = {
     "debian": "/usr/bin/gnome-shell",
     "ubuntu": "/usr/bin/gnome-shell",
     "kubuntu": "/usr/bin/plasmashell",
+    "kodi": "/usr/bin/plasmashell",
+    "retroarch": "/usr/bin/plasmashell",
     "fedora": "/usr/bin/gnome-shell",
     "arch": "/usr/bin/gnome-shell",
     "bazzite": "/usr/bin/plasmashell",
 }
+KUBUNTU_PROFILES = {"kubuntu", "kodi", "retroarch"}
 PROBE_FILES = (
     "/etc/inneros-ci/persistence-probe",
     "/etc/inneros-ci/verify-boot",
@@ -313,7 +318,7 @@ test "$(cat /proc/sys/kernel/hostname)" = HOSTNAME
 id inneros >/dev/null
 test "$(cat /etc/inneros-ci/persistence-probe)" = inneros-persistence-PROFILE
 network_json=
-if test PROFILE = kubuntu; then
+if test CHECK_ETHERNET = yes; then
     systemctl is-active --quiet NetworkManager.service
     nm-online --quiet --timeout=45
     LC_ALL=C nmcli -t -f DEVICE,TYPE,STATE device status |
@@ -327,6 +332,7 @@ echo 'INNEROS_CI_BOOT_SUCCESS PROFILE'
 trap - EXIT
 systemctl --no-block poweroff
 """.replace("PROFILE", profile).replace("DESKTOP", shlex.quote(DESKTOP_EXECUTABLES[profile]))
+        .replace("CHECK_ETHERNET", "yes" if profile in KUBUNTU_PROFILES else "no")
         .replace("OS_ID", shlex.quote(os_id)).replace("HOSTNAME", shlex.quote(hostname)))
     script.chmod(0o755)
     units = etc / "systemd/system"
@@ -419,7 +425,7 @@ def read_boot_result(deployment, profile):
     if (not isinstance(value, dict) or value.get("status") != "passed"
             or value.get("profile") != profile or value.get("pid1") != "systemd"):
         raise RuntimeError(f"Persisted boot-test result is not a success in {deployment.name}")
-    if profile == "kubuntu" and value.get("ethernet") != "NetworkManager":
+    if profile in KUBUNTU_PROFILES and value.get("ethernet") != "NetworkManager":
         raise RuntimeError("Kubuntu boot test did not report a NetworkManager-managed Ethernet link")
     return value
 
@@ -573,6 +579,9 @@ def inspect_installation(target_mount, profile, config, artifacts, output,
         path = rooted(deployment, executable)
         if not path.is_file() or not (path.stat().st_mode & 0o111):
             raise RuntimeError(f"Expected distro executable missing: {executable}")
+    for filename in profile_data.get("expected_files", ()):
+        if not rooted(deployment, filename).is_file():
+            raise RuntimeError(f"Expected distro file missing: {filename}")
     distribution = profile_data["distribution"]
     packages = package_inventory(deployment, distribution)
     names = {package["name"] for package in packages}

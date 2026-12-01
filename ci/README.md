@@ -4,7 +4,7 @@ The workflow builds one `provisioner.squashfs`, then downloads that exact artifa
 into each distro test job. The installation runs **inside QEMU**. It is not a
 host-side mkosi build passed off as an installer test.
 
-The manual `workflow_dispatch` can test all six profiles and the core-like
+The manual `workflow_dispatch` can test all eight profiles and the core-like
 Kubuntu run, or select one job. None uses `continue-on-error`.
 
 ## Test sequence
@@ -24,14 +24,15 @@ Kubuntu run, or select one job. None uses `continue-on-error`.
    also compares `/etc/fstab` byte-for-byte with stock mkosi output before
    publishing the manifest.
 5. Inspect the actual installed root: `/sbin/init`, `/etc/os-release`, each
-   profile's required native packages and executables, hostname and login hash.
+   profile's required native packages, executables and any required shared libraries,
+   hostname and login hash.
    Record the full versioned package inventory and Venus ICD files; assert
    direct-root boot-payload exclusions and inventory the Ubuntu snap seed.
 6. Inject a temporary test service into the installed root's `/etc`. Boot the
    target as the VM's only disk. The verification service starts **after
    `multi-user.target`** and checks PID 1, distro identity, the desktop binary,
    the configured hostname and user, and persistence of a file from the first
-   boot. The Kubuntu probe additionally requires a connected Ethernet device
+   boot. The Kubuntu profiles additionally require a connected Ethernet device
    owned by NetworkManager. The probe writes an on-disk result, prints a success
    message, and powers off.
    Native Bazzite may first update its own kernel arguments and intentionally
@@ -53,7 +54,7 @@ manifest and fresh boot-test result determine success, together with the
 filesystem, package, configuration and QEMU-exit checks. Fatal console messages
 and timeouts still fail the test; the complete serial log is retained.
 
-Debian, Ubuntu, Kubuntu, Fedora and Arch use the same external kernel and generic
+Debian, Ubuntu, all Kubuntu variants, Fedora and Arch use the same external kernel and generic
 initramfs as the provisioner and each has one target-boot attempt. Native Bazzite
 uses the upstream kernel/initramfs and OSTree arguments selected by its current
 BLS entries. The original installation manifest remains unchanged as evidence

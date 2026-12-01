@@ -40,6 +40,37 @@
       "display_manager": "sddm.service",
       "ssh_service": "ssh.service"
     },
+    "kodi": {
+      "backend": "mkosi",
+      "distribution": "ubuntu",
+      "release": "resolute",
+      "minimum_disk_gib": 40,
+      "desktop": "kde",
+      "expected_os_id": "ubuntu",
+      "expected_packages": ["kubuntu-desktop", "network-manager", "netplan.io", "snapd", "mesa-vulkan-drivers", "libgl1", "libegl1", "libgl1-mesa-dri", "kodi", "kodi-peripheral-joystick"],
+      "expected_executables": ["/usr/bin/plasmashell", "/usr/bin/systemctl", "/usr/bin/apt-get", "/usr/bin/kodi", "/usr/bin/kodi-standalone"],
+      "admin_group": "sudo",
+      "display_manager": "sddm.service",
+      "ssh_service": "ssh.service"
+    },
+    "retroarch": {
+      "backend": "mkosi",
+      "distribution": "ubuntu",
+      "release": "resolute",
+      "minimum_disk_gib": 40,
+      "desktop": "kde",
+      "expected_os_id": "ubuntu",
+      "expected_packages": ["kubuntu-desktop", "network-manager", "netplan.io", "snapd", "mesa-vulkan-drivers", "libgl1", "libegl1", "libgl1-mesa-dri", "retroarch", "libretro-bsnes-mercury-balanced", "libretro-nestopia", "libretro-mgba"],
+      "expected_executables": ["/usr/bin/plasmashell", "/usr/bin/systemctl", "/usr/bin/apt-get", "/usr/bin/retroarch"],
+      "expected_files": [
+        "/usr/lib/x86_64-linux-gnu/libretro/bsnes_mercury_balanced_libretro.so",
+        "/usr/lib/x86_64-linux-gnu/libretro/nestopia_libretro.so",
+        "/usr/lib/x86_64-linux-gnu/libretro/mgba_libretro.so"
+      ],
+      "admin_group": "sudo",
+      "display_manager": "sddm.service",
+      "ssh_service": "ssh.service"
+    },
     "fedora": {
       "backend": "mkosi",
       "distribution": "fedora",

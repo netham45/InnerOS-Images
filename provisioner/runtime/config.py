@@ -8,7 +8,7 @@ import re
 from pathlib import PurePosixPath
 from typing import Any
 
-PROFILES = {"debian", "ubuntu", "kubuntu", "fedora", "arch", "bazzite"}
+PROFILES = {"debian", "ubuntu", "kubuntu", "kodi", "retroarch", "fedora", "arch", "bazzite"}
 MAX_CONFIG_BYTES = 1024 * 1024
 PASSWORD_HASH = re.compile(
     r"\$(?:6\$(?:rounds=[1-9][0-9]{3,8}\$)?[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}"

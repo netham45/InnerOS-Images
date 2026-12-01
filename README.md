@@ -26,6 +26,8 @@ Available installer profiles:
 | `debian` | Debian 13 | GNOME |
 | `ubuntu` | Ubuntu 26.04 LTS | Ubuntu Desktop |
 | `kubuntu` | Ubuntu 26.04 LTS | KDE Plasma |
+| `kodi` | Ubuntu 26.04 LTS | KDE Plasma + Kodi (HTPC) |
+| `retroarch` | Ubuntu 26.04 LTS | KDE Plasma + RetroArch |
 | `fedora` | Fedora 45 | Workstation / GNOME |
 | `arch` | Arch Linux (pinned rolling snapshot) | GNOME |
 | `bazzite` | Official Bazzite image | KDE |

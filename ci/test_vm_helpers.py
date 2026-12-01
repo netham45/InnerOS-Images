@@ -177,13 +177,15 @@ class PersistentBootEvidenceTests(unittest.TestCase):
             probe = deployment / "etc/inneros-ci"
             probe.mkdir(parents=True)
             path = probe / "boot-result.json"
-            result = {"status": "passed", "profile": "kubuntu", "pid1": "systemd"}
-            path.write_text(json.dumps(result))
-            with self.assertRaisesRegex(RuntimeError, "NetworkManager-managed Ethernet"):
-                vm.read_boot_result(deployment, "kubuntu")
-            result["ethernet"] = "NetworkManager"
-            path.write_text(json.dumps(result))
-            self.assertEqual(vm.read_boot_result(deployment, "kubuntu"), result)
+            for profile in ("kubuntu", "kodi", "retroarch"):
+                with self.subTest(profile=profile):
+                    result = {"status": "passed", "profile": profile, "pid1": "systemd"}
+                    path.write_text(json.dumps(result))
+                    with self.assertRaisesRegex(RuntimeError, "NetworkManager-managed Ethernet"):
+                        vm.read_boot_result(deployment, profile)
+                    result["ethernet"] = "NetworkManager"
+                    path.write_text(json.dumps(result))
+                    self.assertEqual(vm.read_boot_result(deployment, profile), result)
 
     def test_failed_or_wrong_profile_result_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as directory:

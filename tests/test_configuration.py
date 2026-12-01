@@ -148,6 +148,28 @@ class ConfigurationTests(unittest.TestCase):
         schema = json.loads((ROOT / "schema/provision.schema.json").read_text())
         self.assertEqual(set(schema["properties"]["profile"]["enum"]), set(profiles))
 
+    def test_media_profiles_only_add_archive_packages_to_kubuntu(self):
+        profiles = json.loads((ROOT / "profiles/profiles.json").read_text())["profiles"]
+        base = (ROOT / "profiles/kubuntu/mkosi.conf").read_text()
+        for name, packages in (
+            ("kodi", ("kodi", "kodi-peripheral-joystick")),
+            ("retroarch", ("retroarch", "libretro-bsnes-mercury-balanced",
+                           "libretro-nestopia", "libretro-mgba")),
+        ):
+            with self.subTest(profile=name):
+                profile = profiles[name]
+                for key in ("backend", "distribution", "release", "minimum_disk_gib", "desktop",
+                            "expected_os_id", "admin_group", "display_manager", "ssh_service"):
+                    self.assertEqual(profile[key], profiles["kubuntu"][key], key)
+                self.assertEqual(set(profile["expected_packages"]),
+                                 set(profiles["kubuntu"]["expected_packages"]) | set(packages))
+                text = (ROOT / "profiles" / name / "mkosi.conf").read_text()
+                for package in packages:
+                    line = f"    {package}\n"
+                    self.assertEqual(text.count(line), 1)
+                    text = text.replace(line, "")
+                self.assertEqual(text, base)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,11 +9,33 @@ image for CI.
 | Profile | Release | Desktop selection | Installer |
 | --- | --- | --- | --- |
 | `kubuntu` | Ubuntu 26.04 LTS / `resolute` | `kubuntu-desktop` | mkosi / APT |
+| `kodi` | Ubuntu 26.04 LTS / `resolute` | `kubuntu-desktop` + Kodi | mkosi / APT |
+| `retroarch` | Ubuntu 26.04 LTS / `resolute` | `kubuntu-desktop` + RetroArch | mkosi / APT |
 | `ubuntu` | Ubuntu 26.04 LTS / `resolute` | `ubuntu-desktop` | mkosi / APT |
 | `debian` | Debian 13 / `trixie` | `task-gnome-desktop` | mkosi / APT |
 | `fedora` | Fedora 45 | `@workstation-product-environment` | mkosi / DNF5 |
 | `arch` | Arch Linux rolling / Archive `2026/11/25` | `gnome` | mkosi / pacman |
 | `bazzite` | Upstream `stable` image | Bazzite KDE | native bootc / OSTree |
+
+The two Kubuntu variants keep the stock Plasma login, Wayland, Mesa Venus and
+PipeWire setup. Start the added applications yourself after login; neither
+profile adds autologin, an autostart service, or a session override.
+
+- `kodi` adds [Kodi](https://packages.ubuntu.com/resolute/kodi) for TV-oriented
+  media playback and [Kodi Joystick](https://packages.ubuntu.com/resolute/kodi-peripheral-joystick)
+  for gamepad navigation. The package provides `kodi` and `kodi-standalone`.
+- `retroarch` adds [RetroArch](https://packages.ubuntu.com/resolute/retroarch)
+  as the libretro frontend and three Ubuntu Universe cores:
+  [bsnes-mercury Balanced](https://packages.ubuntu.com/resolute/libretro-bsnes-mercury-balanced)
+  (SNES, GPL-3.0-or-later; balances accuracy and speed),
+  [Nestopia](https://packages.ubuntu.com/resolute/libretro-nestopia)
+  (NES, GPL-2.0-or-later; mature NES emulation), and
+  [mGBA](https://packages.ubuntu.com/resolute/libretro-mgba)
+  (GBA, MPL-2.0; supports GBA titles without an external BIOS).
+  These licenses are for the main core code; the linked archive pages provide
+  full copyright records. Select these packaged cores from
+  `/usr/lib/x86_64-linux-gnu/libretro/`. No ROMs, BIOS images, ES-DE, or
+  AppImages are included.
 
 Direct roots use the external kernel. `Bootable=no` disables mkosi boot
 assembly; the APT pins and Fedora DNF exclusions are build-sandbox-only.
@@ -48,7 +70,7 @@ the Venus 25.2 baseline: **no supported accelerated Vulkan** on that default
 profile, even though it includes the ICD. CI records the exact Mesa package
 version, ICD paths, boot-package presence, and Ubuntu snap revisions.
 
-Minimum target capacities (32 GiB Debian, 40 GiB Ubuntu/Kubuntu/Fedora/Arch,
+Minimum target capacities (32 GiB Debian, 40 GiB Ubuntu/Kubuntu variants/Fedora/Arch,
 80 GiB Bazzite) include package downloads, build workspace and slack, not just
 the installed desktop. Use 64 GiB or larger for direct roots if adding a large
 package selection; sparse sizing does not replace real free host storage.
