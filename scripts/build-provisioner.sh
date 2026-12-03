@@ -28,7 +28,9 @@ if [[ $EUID -ne 0 ]]; then
 fi
 source_revision=$(git -C "$repo_dir" rev-parse HEAD)
 source_epoch=$(git -C "$repo_dir" show -s --format=%ct HEAD)
-work_dir=$(mktemp -d "${TMPDIR:-/tmp}/inneros-build.XXXXXXXX")
+work_dir=$(mktemp -d "$output/.inneros-build.XXXXXXXX")
+mkdir -p "$work_dir/tmp"
+export TMPDIR="$work_dir/tmp" TMP="$work_dir/tmp" TEMP="$work_dir/tmp"
 image_name="inneros-provisioner-build:${source_revision:0:12}"
 container_id=
 cleanup() {
