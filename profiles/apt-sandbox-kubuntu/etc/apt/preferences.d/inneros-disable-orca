@@ -1,0 +1,4 @@
+Explanation: Omit the optional Orca screen reader whose user service mkosi enables at login.
+Package: orca
+Pin: release *
+Pin-Priority: -1

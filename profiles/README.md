@@ -54,6 +54,12 @@ inventoried but are not used to boot the InnerOS root. Bazzite is exempt from
 these exclusions: native bootc and BLS use its upstream kernel and initramfs.
 The distro package databases and normal upgrade configuration remain intact.
 
+Kubuntu, Kodi and RetroArch keep `kubuntu-desktop` and its other recommends,
+but skip Orca at build time: mkosi applies global user presets, which would
+otherwise start Orca at every Plasma login regardless of the screen-reader
+setting. This does not disable AT-SPI or prevent `sudo apt install orca`
+on the installed system.
+
 Arch installs `base` and the official `gnome` group from signed `core` and `extra`
 packages, with no AUR. GNOME and GDM provide the same stock Wayland desktop
 stack as the other GNOME profiles. The image uses the external kernel, so no
