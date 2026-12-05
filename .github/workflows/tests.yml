@@ -27,7 +27,7 @@ defaults:
 jobs:
   validate:
     name: Validate configuration and scripts
-    runs-on: [self-hosted, local-ubuntu]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       profiles: ${{ steps.matrix.outputs.profiles }}
@@ -52,7 +52,7 @@ jobs:
       - name: Install static checking tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends shellcheck
+          sudo apt-get install --yes --no-install-recommends ripgrep shellcheck
       - name: Check Python and shell sources
         run: |
           python3 -m compileall -q provisioner scripts ci tests
@@ -90,7 +90,6 @@ jobs:
       - name: Make room for a desktop installation
         run: |
           # These SDKs are preinstalled on GitHub's disposable hosted runner.
-          # No developer machine or self-hosted runner executes this step.
           # This job uses /usr/bin/python3 and apt-provided QEMU. The language
           # SDK/toolcache directories are unused; action Node runtimes live in
           # the runner installation, outside these paths.

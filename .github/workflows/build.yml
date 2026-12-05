@@ -3,6 +3,7 @@ name: Release InnerOS provisioner
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +14,7 @@ jobs:
 
   release:
     needs: build
-    runs-on: [self-hosted, local-ubuntu]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
@@ -30,10 +31,9 @@ jobs:
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
           jq -e --arg sha "$GITHUB_SHA" '.source_revision == $sha' dist/build-info.json >/dev/null
-      - name: Publish release assets and manifest
+      - name: Stage the release manifest and publish only on tag pushes
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         shell: bash
         run: |
           assets=(
@@ -58,5 +58,7 @@ jobs:
           }, sys.stdout, indent=2)
           print()
           PY
-          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease -- \
-            "$TAG" "${assets[@]}" "$manifest"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease -- \
+              "$GITHUB_REF_NAME" "${assets[@]}" "$manifest"
+          fi
