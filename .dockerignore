@@ -3,5 +3,6 @@
 dist
 artifacts
 test-output
+build-work
 __pycache__
 *.pyc

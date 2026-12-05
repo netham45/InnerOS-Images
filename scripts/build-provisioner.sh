@@ -18,9 +18,12 @@ if [[ -e "$output/provisioner.squashfs" ]]; then
     printf 'Refusing to replace existing %s/provisioner.squashfs\n' "$output" >&2
     exit 1
 fi
-for tool in docker mksquashfs tar git; do
+for tool in docker mksquashfs tar git python3; do
     command -v "$tool" >/dev/null || { printf 'Missing build dependency: %s\n' "$tool" >&2; exit 1; }
 done
+sources="$repo_dir/build-work/sources"
+python3 "$repo_dir/scripts/cache-mkosi.py" "$sources/mkosi-$MKOSI_COMMIT.tar.gz" \
+    "https://codeload.github.com/systemd/mkosi/tar.gz/$MKOSI_COMMIT" "$MKOSI_SHA256"
 
 privileged=()
 if [[ $EUID -ne 0 ]]; then
@@ -40,6 +43,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker build --pull --platform linux/amd64 --target "$target" \
+    --build-context "deps=$sources" \
     --file "$repo_dir/build/Containerfile" \
     --build-arg "FEDORA_RELEASE=$FEDORA_RELEASE" \
     --build-arg "MKOSI_COMMIT=$MKOSI_COMMIT" \

@@ -40,13 +40,18 @@ Available installer profiles:
 
 The [release workflow](.github/workflows/build.yml) produces the versioned `provisioner.squashfs` artifact. The [installation test workflow](.github/workflows/tests.yml) builds a fresh installer, installs the selected profiles in QEMU, and checks that the installed systems start successfully.
 
-For a local release build on a Linux host with Docker, `squashfs-tools`, Git, and a working `sudo` installation:
+For a local release build on a Linux host with Docker BuildKit, `squashfs-tools`, Git, Python 3.11+, and a working `sudo` installation:
 
 ```sh
 bash scripts/build-provisioner.sh dist --release-only
 ```
 
 The provisioner and build metadata are written to `dist/`. Omit `--release-only` to include the stock kernel and initramfs used by the QEMU test harness.
+
+The build verifies mkosi against `build/versions.env` before Docker runs. It
+reuses `build-work/sources` and fetches from the `deps-cache` pre-release first;
+upstream is used only if an asset is missing. When updating the pin, publish the
+new archive and update the mirror's `SHA256SUMS` without removing older assets.
 
 ### Create an installation configuration
 

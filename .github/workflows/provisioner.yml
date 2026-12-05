@@ -28,6 +28,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends squashfs-tools
+      - name: Cache pinned mkosi source
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build-work/sources
+          key: images-mkosi-source-v1-${{ hashFiles('build/versions.env') }}
       - name: Build the SquashFS
         env:
           INCLUDE_TEST_KERNEL: ${{ inputs.include_test_kernel }}
